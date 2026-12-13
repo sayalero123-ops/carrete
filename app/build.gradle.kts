@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -17,11 +19,26 @@ android {
         versionName = "1.0"
     }
 
+    // Firma de la versión para instalar sin adb. Las claves están fuera de git
+    // (keystore.properties en la raíz, ignorado); sin ese archivo la release sale sin firmar.
+    val firma = rootProject.file("keystore.properties")
+    if (firma.exists()) {
+        val p = Properties().apply { firma.inputStream().use { load(it) } }
+        signingConfigs {
+            create("release") {
+                storeFile = file(p.getProperty("storeFile"))
+                storePassword = p.getProperty("storePassword")
+                keyAlias = p.getProperty("keyAlias")
+                keyPassword = p.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (firma.exists()) signingConfig = signingConfigs.getByName("release")
             optimization {
                 enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
             }
         }
     }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Carrete" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/cuerpo</item>
+    </style>
+    <color name="cuerpo">#FFF2C200</color>
+</resources>

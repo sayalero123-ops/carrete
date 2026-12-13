@@ -11,6 +11,10 @@ import android.content.IntentSender
 import android.os.Build
 import com.sayalero.carrete.data.Edicion
 import com.sayalero.carrete.film.Retoque
+import com.sayalero.carrete.film.Quimicos
+import com.sayalero.carrete.data.Revelado
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 import com.sayalero.carrete.data.Estado
 import com.sayalero.carrete.data.RefFoto
@@ -44,15 +48,38 @@ object Lab {
         return comprobar(ctx)
     }
 
+    /** Carrete que está pasando por los químicos ahora mismo y por qué foto va. */
+    private val _enCubeta = MutableStateFlow<Pair<Long, Int>?>(null)
+    val enCubeta: StateFlow<Pair<Long, Int>?> = _enCubeta
+
     /** Copia las fotos a la galería y marca el carrete como revelado. */
     private suspend fun revelar(ctx: Context, id: Long) = withContext(Dispatchers.IO) {
         val c = Store.get(id) ?: return@withContext
         if (c.estado != Estado.REVELANDO) return@withContext
-        val resolver = ctx.contentResolver
+        // El exprés y el revelado con mimo se notan en las fotos (el normal no toca nada).
+        if (c.revelado != Revelado.NORMAL) {
+            c.fotos.forEachIndexed { i, f ->
+                _enCubeta.value = c.id to i
+                runCatching {
+                    Quimicos.tratar(Store.archivo(c, f), c.revelado, f.hechaEn)
+                    Store.limpia(c, f)?.let { Quimicos.tratar(it, c.revelado, f.hechaEn) }
+                }
+            }
+            _enCubeta.value = null
+        }
         val uris = mutableMapOf<String, String>()
         c.fotos.forEachIndexed { i, f ->
+            nuevaEnGaleria(ctx, c, f, i)?.let { uris[f.archivo] = it.toString() }
+        }
+        Store.marcarRevelado(id, uris)
+    }
+
+    /** Mete la foto (tal y como se ve) en la galería, en la carpeta de su carrete. */
+    private fun nuevaEnGaleria(ctx: Context, c: com.sayalero.carrete.data.Carrete, f: com.sayalero.carrete.data.Foto, i: Int): Uri? {
+        val resolver = ctx.contentResolver
+        run {
             val origen = Store.visible(c, f)
-            if (!origen.exists()) return@forEachIndexed
+            if (!origen.exists()) return null
             val valores = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, "carrete${c.numero}_${"%02d".format(i + 1)}.jpg")
                 put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
@@ -63,13 +90,32 @@ object Lab {
                 )
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
-            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, valores)
-                ?: return@forEachIndexed
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, valores) ?: return null
             resolver.openOutputStream(uri)?.use { out -> origen.inputStream().use { it.copyTo(out) } }
             resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-            uris[f.archivo] = uri.toString()
+            return uri
         }
-        Store.marcarRevelado(id, uris)
+    }
+
+    /**
+     * Tras recuperar una copia de seguridad: las fotos cuya copia de la galería ya no
+     * existe (otro móvil, la borraste...) se vuelven a meter en la galería.
+     */
+    suspend fun reenlazarGaleria(ctx: Context) = withContext(Dispatchers.IO) {
+        Store.carretes.value.filter { it.estado == Estado.REVELADO }.forEach { c ->
+            c.fotos.forEachIndexed { i, f ->
+                val existe = f.uri?.let { u ->
+                    runCatching {
+                        ctx.contentResolver.query(Uri.parse(u), arrayOf(MediaStore.Images.Media._ID), null, null, null)
+                            ?.use { it.count > 0 }
+                    }.getOrNull()
+                } ?: false
+                if (!existe) {
+                    val nueva = nuevaEnGaleria(ctx, c, f, i)
+                    Store.cambiarFoto(RefFoto(c.id, f.archivo)) { it.copy(uri = nueva?.toString()) }
+                }
+            }
+        }
     }
 
     /**
@@ -142,6 +188,38 @@ object Lab {
         Store.quitarFoto(ref)
         null
     }
+
+    /**
+     * Borra varias fotos. Las que Android deja borrar se van ya; si alguna necesita
+     * permiso, devuelve lo que hay que lanzar y la lista de las que faltan.
+     */
+    suspend fun borrarVarias(ctx: Context, refs: List<RefFoto>): Pair<IntentSender, List<RefFoto>>? =
+        withContext(Dispatchers.IO) {
+            val faltan = mutableListOf<Pair<RefFoto, Uri>>()
+            var recuperable: RecoverableSecurityException? = null
+            for (ref in refs) {
+                val (_, f) = Store.foto(ref) ?: continue
+                val uri = f.uri?.let { Uri.parse(it) }
+                if (uri != null) {
+                    try {
+                        ctx.contentResolver.delete(uri, null, null)
+                    } catch (e: SecurityException) {
+                        faltan += ref to uri
+                        if (e is RecoverableSecurityException && recuperable == null) recuperable = e
+                        continue
+                    }
+                }
+                Store.quitarFoto(ref)
+            }
+            if (faltan.isEmpty()) return@withContext null
+            val sender = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                MediaStore.createDeleteRequest(ctx.contentResolver, faltan.map { it.second }).intentSender
+            } else {
+                // Android 10 solo deja pedirlo de una en una.
+                recuperable?.userAction?.actionIntent?.intentSender ?: return@withContext null
+            }
+            sender to faltan.map { it.first }
+        }
 
     suspend fun borrarConPermiso(ctx: Context, ref: RefFoto) = withContext(Dispatchers.IO) {
         val (_, f) = Store.foto(ref) ?: return@withContext

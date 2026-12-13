@@ -18,7 +18,23 @@ import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import com.sayalero.carrete.data.Revelado
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -112,6 +128,7 @@ fun CamaraScreen(
     pedirPermiso: () -> Unit,
     abrirLab: () -> Unit,
     espiar: (Long) -> Unit,
+    abrirCarrete: (Long) -> Unit,
 ) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -127,6 +144,12 @@ fun CamaraScreen(
     val pendientes by Cola.pendientes.collectAsState()
     val sinFotosHoy = fotosHoy + pendientes >= limiteHoy
     var secreto by remember { mutableStateOf(false) }
+    var panelSecreto by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    BackHandler(enabled = secreto) { secreto = false }
+    val sinAvanzar by Store.sinAvanzar.collectAsState()
+    val conLugar by Store.conLugar.collectAsState()
+    var recuerdo by remember { mutableStateOf<Recuerdo?>(null) }
+    LaunchedEffect(carretes.size) { recuerdo = if (recuerdoCerradoHoy()) null else recuerdoDeHoy(carretes) }
     val enLab = carretes.count { it.estado == Estado.REVELANDO }
 
     val tipo = actual?.tipo ?: TipoCarrete.COLOR_400
@@ -146,6 +169,39 @@ fun CamaraScreen(
     DisposableEffect(Unit) {
         medidor.iniciar()
         onDispose { medidor.parar() }
+    }
+
+    // Lugar (solo si está activado y hay permiso).
+    val lugar = remember { Lugar(ctx) }
+    val pedirLugar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        Store.ponerConLugar(ok)
+        if (!ok) Toast.makeText(ctx, "Sin permiso no se puede guardar el lugar", Toast.LENGTH_SHORT).show()
+    }
+    DisposableEffect(conLugar) {
+        if (conLugar) lugar.iniciar()
+        onDispose { lugar.parar() }
+    }
+
+    // Aviso de "ya está revelado" (Android 13+ pide permiso para notificaciones).
+    val pedirAvisos = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    // Avisos de la cámara: piloto, vibración al aparecer y pitido si disparas igual.
+    var aviso by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(flash, selfie) {
+        var anterior: String? = null
+        while (true) {
+            val luz = FilmLab.pocaLuz(medidor.ev100()) && flash != Flash.LISTO
+            val cerca = FilmLab.demasiadoCerca(medidor.distanciaM())
+            val nuevo = when {
+                cerca -> "DEMASIADO CERCA"
+                luz -> "POCA LUZ · PON EL FLASH"
+                else -> null
+            }
+            if (nuevo != null && nuevo != anterior) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            anterior = nuevo
+            aviso = nuevo
+            delay(400)
+        }
     }
 
     val selector = remember {
@@ -219,8 +275,13 @@ fun CamaraScreen(
     }
 
     fun disparar() {
-        if (!hayPermiso || ocupado || sinFotosHoy || flash == Flash.CARGANDO) return
+        if (!hayPermiso || ocupado || sinFotosHoy || flash == Flash.CARGANDO || sinAvanzar) return
         ocupado = true
+        if (aviso != null) sonidos.aviso()
+        // Después de cada foto hay que pasar el carrete con la rueda (menos en la última).
+        val ultima = (actual?.restantes ?: Config.FOTOS_POR_CARRETE) - pendientes <= 1
+        if (!ultima) Store.ponerSinAvanzar(true)
+        val conSitio = conLugar
         val conFlash = flash == Flash.LISTO
         if (conFlash) flash = Flash.APAGADO
         sonidos.disparo()
@@ -265,6 +326,8 @@ fun CamaraScreen(
                         val (tx, ty) = medidor.temblor(pulsado, rotacion)
                         val rot = image.imageInfo.rotationDegrees
                         val bmp = runCatching { image.use { it.toBitmap() } }
+                        // El lugar se busca aquí, en segundo plano: no hace esperar al disparador.
+                        val sitio = if (conSitio) runCatching { lugar.paraFoto() }.getOrNull() else null
                         // Ya se puede hacer la siguiente (como pasar el carrete con la ruedecita).
                         withContext(Dispatchers.Main) { ocupado = false }
                         val resultado = Cola.procesar {
@@ -289,7 +352,10 @@ fun CamaraScreen(
                                     bmp.getOrThrow(), rot, toma, File(Store.dir(c), nombre), File(Store.dir(c), nombreLimpia),
                                 )
                                 Store.anadirFoto(
-                                    Foto(nombre, ahora, conFlash, limpia = if (hayLimpia) nombreLimpia else null, selfie = esSelfie)
+                                    Foto(
+                                        nombre, ahora, conFlash, limpia = if (hayLimpia) nombreLimpia else null, selfie = esSelfie,
+                                        lat = sitio?.latitude, lon = sitio?.longitude,
+                                    )
                                 )
                             }
                         }
@@ -322,6 +388,7 @@ fun CamaraScreen(
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 secreto = true
             }
+            .cerrarAlTocarFuera(secreto, { panelSecreto }) { secreto = false }
     ) {
         Rayas(Modifier.fillMaxSize())
         Column(
@@ -336,7 +403,34 @@ fun CamaraScreen(
                 tipo = tipo,
                 sePuedeCambiar = actual?.fotos?.isEmpty() == true,
                 elegir = { Store.elegirTipo(it) },
+                selfie = selfie,
+                cambiarSelfie = { if (!ocupado) selfie = !selfie },
+                conLugar = conLugar,
+                cambiarLugar = {
+                    when {
+                        conLugar -> Store.ponerConLugar(false)
+                        lugar.permitido() -> Store.ponerConLugar(true)
+                        else -> pedirLugar.launch(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+                    }
+                },
             )
+            recuerdo?.let { rc ->
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Negro)
+                        .clickable { cerrarRecuerdoHoy(); abrirCarrete(rc.carrete.id) }
+                        .padding(start = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "📅 ${rc.texto}: ${rc.carrete.titulo} ›",
+                        color = Amarillo, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                        modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+                    )
+                    Text("✕", color = Crema.copy(alpha = 0.6f), fontSize = 16.sp,
+                        modifier = Modifier.clickable { cerrarRecuerdoHoy(); recuerdo = null }.padding(horizontal = 12.dp, vertical = 6.dp))
+                }
+            }
             Spacer(Modifier.height(12.dp))
 
             // Panel de plástico negro con el visor.
@@ -355,19 +449,21 @@ fun CamaraScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     VentanaFlash(flash)
-                    Text(
-                        if (selfie) "◐ SELFIE" else "◑ SELFIE",
-                        color = if (selfie) Negro else Crema.copy(alpha = 0.7f),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (selfie) Amarillo else Color(0xFF2E2E2E))
-                            .clickable(enabled = !ocupado) { selfie = !selfie }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    RuedaAvance(
+                        pendiente = sinAvanzar,
+                        clic = {
+                            sonidos.clic()
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        },
+                        avanzada = {
+                            Store.ponerSinAvanzar(false)
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        },
                     )
-                    Contador(((actual?.restantes ?: Config.FOTOS_POR_CARRETE) - pendientes).coerceAtLeast(0))
+                    Contador(
+                        ((actual?.restantes ?: Config.FOTOS_POR_CARRETE) - pendientes + (if (sinAvanzar) 1 else 0))
+                            .coerceIn(0, Config.FOTOS_POR_CARRETE)
+                    )
                 }
                 Spacer(Modifier.height(12.dp))
                 Box(Modifier.weight(1f).fillMaxWidth(0.74f), contentAlignment = Alignment.Center) {
@@ -379,6 +475,7 @@ fun CamaraScreen(
                         blanco = destelloBlanco,
                     )
                 }
+                Piloto(aviso)
             }
 
             Spacer(Modifier.height(14.dp))
@@ -388,12 +485,13 @@ fun CamaraScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 BotonFlash(flash, ::cargarFlash)
-                Obturador(habilitado = hayPermiso && !sinFotosHoy && !ocupado, onClick = ::disparar)
+                Obturador(habilitado = hayPermiso && !sinFotosHoy && !ocupado && !sinAvanzar, onClick = ::disparar)
                 BotonLab(enLab, abrirLab)
             }
             Spacer(Modifier.height(10.dp))
             Text(
                 if (sinFotosHoy) "Ya has hecho las $limiteHoy fotos de hoy. Vuelve mañana."
+                else if (sinAvanzar && !ocupado) "Pasa el carrete con la rueda para la siguiente"
                 else "Hoy: ${fotosHoy + pendientes} de $limiteHoy fotos",
                 color = Negro,
                 fontWeight = FontWeight.Bold,
@@ -409,21 +507,77 @@ fun CamaraScreen(
     // Flash de pantalla para los selfies.
     if (flashPantalla) Box(Modifier.fillMaxSize().background(Color.White))
 
-    if (secreto) MenuSecreto(cerrar = { secreto = false }, espiar = espiar)
+    if (secreto) {
+        // Velo sin toques: lo de debajo sigue funcionando (un toque fuera cierra el menú y pasa).
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            MenuSecreto(
+                cerrar = { secreto = false },
+                espiar = espiar,
+                modifier = Modifier.onGloballyPositioned { panelSecreto = it.boundsInRoot() },
+            )
+        }
+    }
 
     enviado?.let { c ->
+        LaunchedEffect(c.id) {
+            if (android.os.Build.VERSION.SDK_INT >= 33 && !com.sayalero.carrete.lab.Avisos.permitido(ctx)) {
+                pedirAvisos.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
         AlertDialog(
             onDismissRequest = { enviado = null },
-            confirmButton = { TextButton(onClick = { enviado = null }) { Text("Vale") } },
+            confirmButton = { TextButton(onClick = { enviado = null }) { Text("Normal (24 h)") } },
             title = { Text("¡Carrete terminado!") },
             text = {
-                Text(
-                    "Has gastado las ${c.fotos.size} fotos del carrete nº ${c.numero}. " +
-                        "Ya está en el laboratorio y estará revelado el ${fechaHora(c.listoEn)}. " +
-                        "Abre la app a partir de esa hora para verlas.\n\nYa tienes un carrete nuevo en la cámara."
-                )
+                Column {
+                    Text(
+                        "Has gastado las ${c.fotos.size} fotos del carrete nº ${c.numero} y ya está en el laboratorio. " +
+                            "¿Cómo quieres que lo revelen?"
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Revelado.entries.forEach { rv ->
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    Store.cambiarRevelado(c.id, rv)?.let {
+                                        Toast.makeText(ctx, "Listo el ${fechaHora(it.listoEn)}", Toast.LENGTH_LONG).show()
+                                    }
+                                    enviado = null
+                                }
+                                .padding(vertical = 8.dp, horizontal = 4.dp)
+                        ) {
+                            Text("${rv.nombre} · ${horasTexto(rv.horas)}", fontWeight = FontWeight.Bold)
+                            Text(rv.descripcion, fontSize = 13.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text("Te avisaremos cuando esté listo. Ya tienes un carrete nuevo en la cámara.", fontSize = 13.sp)
+                }
             },
         )
+    }
+}
+
+fun horasTexto(h: Long) = when {
+    h < 24 -> "$h h"
+    h == 24L -> "24 h"
+    h == 24L * 7 -> "1 semana"
+    else -> "${h / 24} días"
+}
+
+/**
+ * Cierra algo al tocar fuera de [zona] sin quedarse el toque: el botón que haya debajo
+ * también se entera (por eso no hace falta un segundo toque).
+ */
+private fun Modifier.cerrarAlTocarFuera(
+    activo: Boolean, zona: () -> androidx.compose.ui.geometry.Rect?, cerrar: () -> Unit,
+) = pointerInput(activo) {
+    if (!activo) return@pointerInput
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        val z = zona()
+        if (z != null && !z.contains(down.position)) cerrar()
     }
 }
 
@@ -437,6 +591,9 @@ fun colorCuerpo(t: TipoCarrete) = when (t) {
     TipoCarrete.BN_400 -> Color(0xFFC9C9C4)
     TipoCarrete.COLOR_800 -> Color(0xFF3FA66A)
     TipoCarrete.CADUCADO -> Color(0xFFC8A55A)
+    TipoCarrete.VERANO -> Color(0xFFFF9E57)
+    TipoCarrete.FRIO -> Color(0xFF8EC5E8)
+    TipoCarrete.CINE -> Color(0xFFB79CE0)
 }
 
 /** Pone el brillo de la pantalla al máximo (flash de selfie) o lo devuelve a lo normal. */
@@ -448,7 +605,10 @@ private fun brilloMaximo(ctx: Context, si: Boolean) {
 }
 
 @Composable
-private fun Cabecera(tipo: TipoCarrete, sePuedeCambiar: Boolean, elegir: (TipoCarrete) -> Unit) {
+private fun Cabecera(
+    tipo: TipoCarrete, sePuedeCambiar: Boolean, elegir: (TipoCarrete) -> Unit,
+    selfie: Boolean, cambiarSelfie: () -> Unit, conLugar: Boolean, cambiarLugar: () -> Unit,
+) {
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -469,6 +629,10 @@ private fun Cabecera(tipo: TipoCarrete, sePuedeCambiar: Boolean, elegir: (TipoCa
                 letterSpacing = 1.5.sp,
             )
         }
+        Interruptor(if (selfie) "◐" else "◑", selfie, cambiarSelfie)
+        Spacer(Modifier.width(8.dp))
+        Interruptor("📍", conLugar, cambiarLugar)
+        Spacer(Modifier.width(10.dp))
         Box {
             Box(
                 Modifier
@@ -483,18 +647,21 @@ private fun Cabecera(tipo: TipoCarrete, sePuedeCambiar: Boolean, elegir: (TipoCa
             }
             DropdownMenu(menu, { menu = false }) {
                 Text("¿Qué carrete metes?", fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                val revelados = Store.carretesRevelados()
                 TipoCarrete.entries.forEach { t ->
+                    val libre = revelados >= t.desbloqueo
+                    val faltan = t.desbloqueo - revelados
                     DropdownMenuItem(
+                        enabled = libre,
                         text = {
                             Column {
-                                Text(t.nombre, fontWeight = if (t == tipo) FontWeight.Bold else FontWeight.Normal)
                                 Text(
-                                    when (t) {
-                                        TipoCarrete.COLOR_400 -> "El de siempre"
-                                        TipoCarrete.BN_400 -> "Blanco y negro con contraste"
-                                        TipoCarrete.COLOR_800 -> "Aguanta mejor la poca luz, más grano"
-                                        TipoCarrete.CADUCADO -> "Colores raros y desvaídos, cada uno distinto"
-                                    },
+                                    (if (libre) "" else "🔒 ") + t.nombre,
+                                    fontWeight = if (t == tipo) FontWeight.Bold else FontWeight.Normal,
+                                )
+                                Text(
+                                    if (libre) t.descripcion
+                                    else "Se desbloquea al revelar $faltan carrete${if (faltan > 1) "s" else ""} más",
                                     fontSize = 12.sp,
                                 )
                             }
@@ -533,7 +700,7 @@ private fun Rayas(modifier: Modifier) {
 @Composable
 private fun VentanaFlash(flash: Flash) {
     val brilla = flash == Flash.LISTO
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier
                 .size(width = 58.dp, height = 26.dp)
@@ -546,41 +713,164 @@ private fun VentanaFlash(flash: Flash) {
                 )
                 .border(2.dp, Color(0xFF0A0A0A), RoundedCornerShape(4.dp))
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.height(5.dp))
         Text(
             when (flash) {
                 Flash.APAGADO -> "FLASH"
                 Flash.CARGANDO -> "CARGANDO…"
-                Flash.LISTO -> "FLASH LISTO"
+                Flash.LISTO -> "LISTO"
             },
             color = if (brilla) Amarillo else Crema.copy(alpha = 0.6f),
-            fontSize = 11.sp,
+            fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.sp,
         )
     }
 }
 
+/**
+ * Contador de fotos de rueda numerada, como el de las desechables: el número va pintado
+ * en un disco que gira (los vecinos asoman por arriba y por abajo) y cambia al pasar el carrete.
+ */
 @Composable
 private fun Contador(restantes: Int) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("QUEDAN", color = Crema.copy(alpha = 0.6f), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-        Spacer(Modifier.width(8.dp))
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier
-                .size(46.dp)
-                .background(Color(0xFF0A0A0A), CircleShape)
-                .border(3.dp, Color(0xFF3A3A3A), CircleShape),
+                .size(width = 50.dp, height = 44.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xFF050505), Color(0xFF2A2A2A), Color(0xFF050505))))
+                .border(2.dp, Color(0xFF3A3A3A), RoundedCornerShape(8.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                restantes.toString(),
-                color = if (restantes <= 3) Color(0xFFFF6B4A) else Crema,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
-            )
+            AnimatedContent(
+                targetState = restantes,
+                transitionSpec = {
+                    (slideInVertically(tween(420)) { -it } togetherWith slideOutVertically(tween(420)) { it })
+                },
+                label = "contador",
+            ) { n ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(if (n < Config.FOTOS_POR_CARRETE) "${n + 1}" else "", color = Crema.copy(alpha = 0.25f), fontSize = 10.sp, fontFamily = FontFamily.Monospace, lineHeight = 10.sp)
+                    Text(
+                        n.toString(),
+                        color = if (n <= 3) Color(0xFFFF6B4A) else Crema,
+                        fontSize = 19.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, lineHeight = 19.sp,
+                    )
+                    Text(if (n > 0) "${n - 1}" else "", color = Crema.copy(alpha = 0.25f), fontSize = 10.sp, fontFamily = FontFamily.Monospace, lineHeight = 10.sp)
+                }
+            }
+            // Flechita que marca el número.
+            Canvas(Modifier.fillMaxSize()) {
+                val y = size.height / 2
+                val p = Path().apply { moveTo(0f, y - 5.dp.toPx()); lineTo(5.dp.toPx(), y); lineTo(0f, y + 5.dp.toPx()); close() }
+                drawPath(p, Rojo)
+            }
         }
+        Spacer(Modifier.height(3.dp))
+        Text("QUEDAN", color = Crema.copy(alpha = 0.6f), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+    }
+}
+
+/**
+ * Rueda de avance: después de cada foto hay que girarla (deslizando hacia la izquierda)
+ * hasta que haga tope. Hace clic-clic a cada diente.
+ */
+@Composable
+private fun RuedaAvance(pendiente: Boolean, clic: () -> Unit, avanzada: () -> Unit) {
+    val dens = androidx.compose.ui.platform.LocalDensity.current
+    val diente = with(dens) { 9.dp.toPx() }
+    val recorrido = with(dens) { 150.dp.toPx() }
+    var giro by remember { mutableStateOf(0f) }
+    val pendienteActual by androidx.compose.runtime.rememberUpdatedState(pendiente)
+    val parpadeo = androidx.compose.animation.core.rememberInfiniteTransition(label = "rueda")
+    val brillo by parpadeo.animateFloat(
+        0.35f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(tween(600), androidx.compose.animation.core.RepeatMode.Reverse),
+        label = "brillo",
+    )
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(
+            Modifier
+                .size(width = 92.dp, height = 40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .pointerInput(Unit) {
+                    var hecho = 0f
+                    var ultimoDiente = 0
+                    detectHorizontalDragGestures(
+                        onDragStart = { hecho = 0f; ultimoDiente = 0 },
+                    ) { cambio, dx ->
+                        cambio.consume()
+                        if (!pendienteActual) {
+                            // Con el carrete ya pasado, la rueda hace tope: apenas se mueve.
+                            giro += dx * 0.05f
+                            return@detectHorizontalDragGestures
+                        }
+                        if (dx >= 0f) return@detectHorizontalDragGestures // solo gira en un sentido
+                        hecho += -dx
+                        giro += dx
+                        val d = (hecho / diente).toInt()
+                        if (d > ultimoDiente) { ultimoDiente = d; clic() }
+                        if (hecho >= recorrido) { hecho = 0f; ultimoDiente = 0; avanzada() }
+                    }
+                }
+        ) {
+            // Cilindro de plástico negro con estrías.
+            drawRect(Brush.verticalGradient(listOf(Color(0xFF050505), Color(0xFF3C3C3C), Color(0xFF2A2A2A), Color(0xFF050505))))
+            val sep = diente
+            var x = ((giro % sep) + sep) % sep - sep
+            while (x < size.width + sep) {
+                // Las estrías se ven más claras en el centro (es un cilindro visto de frente).
+                val t = (x / size.width).coerceIn(0f, 1f)
+                val alfa = 0.25f + 0.55f * (1f - kotlin.math.abs(t - 0.5f) * 2f)
+                drawLine(Color.Black.copy(alpha = alfa), Offset(x, 3f), Offset(x, size.height - 3f), 2.5.dp.toPx())
+                drawLine(Color.White.copy(alpha = alfa * 0.25f), Offset(x + 2.dp.toPx(), 3f), Offset(x + 2.dp.toPx(), size.height - 3f), 1.dp.toPx())
+                x += sep
+            }
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(
+            if (pendiente) "◀ PASA EL CARRETE" else "AVANCE",
+            color = if (pendiente) Amarillo.copy(alpha = brillo) else Crema.copy(alpha = 0.45f),
+            fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp,
+        )
+    }
+}
+
+/** Piloto rojo bajo el visor cuando la foto va a salir mal. */
+@Composable
+private fun Piloto(aviso: String?) {
+    val parpadeo = androidx.compose.animation.core.rememberInfiniteTransition(label = "piloto")
+    val a by parpadeo.animateFloat(
+        0.25f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(tween(380), androidx.compose.animation.core.RepeatMode.Reverse),
+        label = "a",
+    )
+    Row(Modifier.height(24.dp).padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(8.dp).background(
+                if (aviso != null) Color(0xFFFF3B30).copy(alpha = a) else Color(0xFF3A1010), CircleShape,
+            )
+        )
+        if (aviso != null) {
+            Spacer(Modifier.width(6.dp))
+            Text(aviso, color = Color(0xFFFF6B4A), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        }
+    }
+}
+
+@Composable
+private fun Interruptor(icono: String, activo: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(if (activo) Negro else Color.Black.copy(alpha = 0.12f))
+            .border(1.5.dp, Negro, CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(icono, fontSize = 16.sp, color = if (activo) Amarillo else Negro)
     }
 }
 

@@ -54,6 +54,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
+import android.app.Activity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import com.sayalero.carrete.data.Revelado
+import com.sayalero.carrete.lab.Avisos
+import com.sayalero.carrete.lab.Copia
+import kotlinx.coroutines.launch
 
 // Cuarto oscuro: fondo casi negro con luz roja de seguridad.
 val Oscuro = Color(0xFF140A0A)
@@ -111,9 +129,37 @@ fun LabScreen(
     volver: () -> Unit,
     abrirCarrete: (Long) -> Unit,
     abrirFoto: (List<RefFoto>, Int) -> Unit,
+    abrirPagina: (List<RefFoto>, String) -> Unit,
 ) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val carretes by Store.carretes.collectAsState()
+    var elegidas by remember(pestana) { mutableStateOf<List<RefFoto>>(emptyList()) }
+    BackHandler(enabled = elegidas.isNotEmpty()) { elegidas = emptyList() }
+    var menu by remember { mutableStateOf(false) }
+    var mensaje by remember { mutableStateOf<String?>(null) }
+    var recuperarDe by remember { mutableStateOf<android.net.Uri?>(null) }
+    val guardarCopia = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) {
+            mensaje = "Haciendo la copia…"
+            scope.launch {
+                mensaje = runCatching { Copia.guardar(ctx, uri) }
+                    .fold({ "Copia guardada ($it fotos). Guárdala fuera del móvil por si acaso." }, { "No se pudo hacer la copia: ${it.message}" })
+            }
+        }
+    }
+    val abrirCopia = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> recuperarDe = uri }
+    // Si hay carretes en el laboratorio, pide permiso para avisar cuando estén (Android 13+).
+    val pedirAvisos = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        val prefs = Store.preferencias()
+        if (android.os.Build.VERSION.SDK_INT >= 33 && !Avisos.permitido(ctx) && !prefs.getBoolean("avisos_pedidos", false) &&
+            Store.carretes.value.any { it.estado == Estado.REVELANDO }
+        ) {
+            prefs.edit().putBoolean("avisos_pedidos", true).apply()
+            pedirAvisos.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     var ahora by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -124,8 +170,46 @@ fun LabScreen(
         }
     }
 
+    recuperarDe?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { recuperarDe = null },
+            title = { Text("¿Recuperar esta copia?") },
+            text = { Text("Todo lo que hay ahora en Carrete se sustituirá por lo de la copia (carretes, notas, retoques y el carrete de la cámara). Si la copia es de otro móvil, las fotos se guardarán también en su galería.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    recuperarDe = null
+                    mensaje = "Recuperando la copia…"
+                    scope.launch {
+                        mensaje = runCatching { Copia.recuperar(ctx, uri) }
+                            .fold({ "Copia recuperada: $it carretes." }, { "No se pudo recuperar: ${it.message}" })
+                    }
+                }) { Text("Recuperar") }
+            },
+            dismissButton = { TextButton(onClick = { recuperarDe = null }) { Text("Cancelar") } },
+        )
+    }
+
     Column(Modifier.fillMaxSize().background(Oscuro).statusBarsPadding().navigationBarsPadding()) {
-        Barra("Laboratorio", volver)
+        Barra("Laboratorio", volver) {
+            Box {
+                Text("⋮", color = Crema, fontSize = 24.sp, fontWeight = FontWeight.Black,
+                    modifier = Modifier.clickable { menu = true }.padding(horizontal = 16.dp, vertical = 6.dp))
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem({ Text("Hacer copia de seguridad") }, onClick = {
+                        menu = false
+                        guardarCopia.launch("carrete-copia-${java.time.LocalDate.now()}.zip")
+                    })
+                    DropdownMenuItem({ Text("Recuperar una copia") }, onClick = {
+                        menu = false
+                        abrirCopia.launch(arrayOf("application/zip", "application/octet-stream"))
+                    })
+                }
+            }
+        }
+        mensaje?.let {
+            Text(it, color = Amarillo, fontSize = 13.sp,
+                modifier = Modifier.fillMaxWidth().clickable { mensaje = null }.padding(horizontal = 20.dp, vertical = 6.dp))
+        }
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PestanaLab.entries.forEach { Chip(it.texto, it == pestana) { cambiarPestana(it) } }
         }
@@ -153,7 +237,16 @@ fun LabScreen(
                     )
                 }
                 val refs = reveladas.map { (c, f) -> RefFoto(c.id, f.archivo) }
-                CuadriculaFotos(reveladas.map { (c, f) -> Triple(Store.visible(c, f), f.favorita, f.restaurada) }) {
+                if (elegidas.isNotEmpty()) {
+                    BarraSeleccion(elegidas, salir = { elegidas = emptyList() }) {
+                        abrirPagina(it, if (pestana == PestanaLab.FAVORITAS) "Favoritas" else "Recuerdos")
+                    }
+                }
+                CuadriculaFotos(
+                    reveladas.map { (c, f) -> Triple(Store.visible(c, f), f.favorita, f.restaurada) },
+                    elegidas = elegidas.mapNotNull { e -> refs.indexOf(e).takeIf { it >= 0 } }.toSet(),
+                    elegir = { i -> refs[i].let { elegidas = if (it in elegidas) elegidas - it else elegidas + it } },
+                ) {
                     abrirFoto(refs, it)
                 }
             }
@@ -167,7 +260,25 @@ private fun ListaCarretes(carretes: List<Carrete>, ahora: Long, abrir: (Long) ->
     val revelando = carretes.filter { it.estado == Estado.REVELANDO }.sortedBy { it.listoEn }
     val revelados = carretes.filter { it.estado == Estado.REVELADO }.sortedByDescending { it.listoEn }
 
+    val recuerdo = remember(carretes) { recuerdoDeHoy(carretes) }
+    val cubeta by Lab.enCubeta.collectAsState()
     LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+        recuerdo?.let { rc ->
+            item {
+                Spacer(Modifier.height(10.dp))
+                Caja(Modifier.clickable { abrir(rc.carrete.id) }) {
+                    Text("📅 ${rc.texto}", color = Amarillo, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("${rc.carrete.titulo} · ${rc.carrete.fotos.size} fotos", color = Crema, fontSize = 14.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        rc.carrete.fotos.take(4).forEach { f ->
+                            Miniatura(Store.visible(rc.carrete, f), 300, Modifier.weight(1f).aspectRatio(2f / 3f))
+                        }
+                        repeat(4 - rc.carrete.fotos.take(4).size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
         item { Seccion("En la cámara") }
         items(enCamara, key = { it.id }) { c ->
             Caja {
@@ -184,9 +295,36 @@ private fun ListaCarretes(carretes: List<Carrete>, ahora: Long, abrir: (Long) ->
         items(revelando, key = { it.id }) { c ->
             val total = (c.listoEn - c.enviadoEn).coerceAtLeast(1)
             val progreso = ((ahora - c.enviadoEn).toFloat() / total).coerceIn(0f, 1f)
+            var cambiar by remember { mutableStateOf(false) }
             Caja {
                 Text("${c.titulo} · ${c.fotos.size} fotos", color = Crema, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                Text("Listo el ${fechaHora(c.listoEn)} (${quedan(c.listoEn - ahora)})", color = Crema.copy(alpha = 0.7f), fontSize = 14.sp)
+                val enCubeta = cubeta?.takeIf { it.first == c.id }
+                Text(
+                    if (enCubeta != null) "En la cubeta: foto ${enCubeta.second + 1} de ${c.fotos.size}…"
+                    else "Listo el ${fechaHora(c.listoEn)} (${quedan(c.listoEn - ahora)})",
+                    color = Crema.copy(alpha = 0.7f), fontSize = 14.sp,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Revelado ${c.revelado.nombre.lowercase()}", color = Crema.copy(alpha = 0.55f), fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Box {
+                        Text("Cambiar", color = Amarillo, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable { cambiar = true }.padding(8.dp))
+                        DropdownMenu(cambiar, { cambiar = false }) {
+                            Revelado.entries.forEach { rv ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text("${rv.nombre} · ${horasTexto(rv.horas)}",
+                                                fontWeight = if (rv == c.revelado) FontWeight.Bold else FontWeight.Normal)
+                                            Text(rv.descripcion, fontSize = 12.sp)
+                                        }
+                                    },
+                                    onClick = { cambiar = false; Store.cambiarRevelado(c.id, rv) },
+                                )
+                            }
+                        }
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 LinearProgressIndicator(
                     progress = { progreso },
@@ -235,9 +373,18 @@ private fun ListaCarretes(carretes: List<Carrete>, ahora: Long, abrir: (Long) ->
     }
 }
 
-/** Cuadrícula de fotos (archivo, favorita, restaurada). */
+/**
+ * Cuadrícula de fotos (archivo, favorita, restaurada). Manteniendo pulsada una se empieza
+ * a elegir varias ([elegidas] con sus posiciones); mientras se elige, tocar marca o desmarca.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun CuadriculaFotos(fotos: List<Triple<File, Boolean, Boolean>>, abrir: (Int) -> Unit) {
+fun CuadriculaFotos(
+    fotos: List<Triple<File, Boolean, Boolean>>,
+    elegidas: Set<Int> = emptySet(),
+    elegir: ((Int) -> Unit)? = null,
+    abrir: (Int) -> Unit,
+) {
     LazyVerticalGrid(
         GridCells.Fixed(3),
         contentPadding = PaddingValues(10.dp),
@@ -246,8 +393,25 @@ fun CuadriculaFotos(fotos: List<Triple<File, Boolean, Boolean>>, abrir: (Int) ->
     ) {
         itemsIndexed(fotos) { i, (archivo, fav, _) ->
             Box {
-                Miniatura(archivo, 360, Modifier.aspectRatio(2f / 3f).clickable { abrir(i) })
+                val eligiendo = elegidas.isNotEmpty()
+                Miniatura(
+                    archivo, 360,
+                    Modifier.aspectRatio(2f / 3f).combinedClickable(
+                        onClick = { if (eligiendo && elegir != null) elegir(i) else abrir(i) },
+                        onLongClick = elegir?.let { { it(i) } },
+                    ),
+                )
                 if (fav) Text("★", color = Amarillo, fontSize = 18.sp, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp))
+                if (eligiendo) {
+                    val si = i in elegidas
+                    if (si) Box(Modifier.matchParentSize().clip(RoundedCornerShape(4.dp)).border(3.dp, Amarillo, RoundedCornerShape(4.dp)))
+                    Box(
+                        Modifier.align(Alignment.TopStart).padding(6.dp).size(22.dp).clip(CircleShape)
+                            .background(if (si) Amarillo else Color.Black.copy(alpha = 0.4f))
+                            .border(2.dp, if (si) Amarillo else Crema, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) { if (si) Text("✓", color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Black) }
+                }
             }
         }
     }

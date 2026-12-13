@@ -14,11 +14,25 @@ import java.time.ZoneId
 enum class Estado { EN_CAMARA, REVELANDO, REVELADO }
 
 /** Tipos de carrete que se pueden meter en la cámara. */
-enum class TipoCarrete(val nombre: String, val etiqueta: String, val iso: Int) {
-    COLOR_400("Color 400", "ISO\n400", 400),
-    BN_400("Blanco y negro", "B/N\n400", 400),
-    COLOR_800("Color 800", "ISO\n800", 800),
-    CADUCADO("Caducado", "CAD\n'98", 200),
+enum class TipoCarrete(
+    val nombre: String, val etiqueta: String, val iso: Int, val descripcion: String,
+    /** Carretes que hay que haber revelado para poder usarlo. */
+    val desbloqueo: Int = 0,
+) {
+    COLOR_400("Color 400", "ISO\n400", 400, "El de siempre"),
+    BN_400("Blanco y negro", "B/N\n400", 400, "Blanco y negro con contraste"),
+    COLOR_800("Color 800", "ISO\n800", 800, "Aguanta mejor la poca luz, más grano"),
+    CADUCADO("Caducado", "CAD\n'98", 200, "Colores raros y desvaídos, cada uno distinto"),
+    VERANO("Verano", "SOL\n400", 400, "Dorado y con mucho color, de tarde de playa", 1),
+    FRIO("Invierno", "FRÍO\n400", 400, "Tonos fríos y suaves", 2),
+    CINE("Cine", "CINE\n500", 500, "Sombras verdeazuladas y luces cálidas, de película", 3),
+}
+
+/** Cuánto tarda el laboratorio. Lo rápido sale peor y lo lento, mejor. */
+enum class Revelado(val nombre: String, val horas: Long, val descripcion: String) {
+    EXPRES("Exprés", 1, "En 1 hora. Las prisas se notan: más grano y algún churrete"),
+    NORMAL("Normal", 24, "En 24 horas"),
+    MIMO("Con mimo", 24 * 7, "En una semana. Más fino y con mejor color"),
 }
 
 data class Foto(
@@ -39,6 +53,11 @@ data class Foto(
     val edicion: Edicion? = null,
     /** Archivo con el retoque aplicado (cambia de nombre en cada retoque). */
     val editada: String? = null,
+    /** Dónde se hizo (solo si estaba activado el lugar). */
+    val lat: Double? = null,
+    val lon: Double? = null,
+    /** Nombre del sitio, cuando se ha podido averiguar. */
+    val lugar: String? = null,
 ) {
     /** Lo revelado sin retocar: la copia limpia si se ha restaurado. */
     val revelada get() = if (restaurada && limpia != null) limpia else archivo
@@ -58,6 +77,7 @@ data class Carrete(
     val tipo: TipoCarrete = TipoCarrete.COLOR_400,
     /** Si ya se ha abierto el sobre del laboratorio. */
     val visto: Boolean = false,
+    val revelado: Revelado = Revelado.NORMAL,
 ) {
     val lleno get() = fotos.size >= Config.FOTOS_POR_CARRETE
     val restantes get() = Config.FOTOS_POR_CARRETE - fotos.size
@@ -89,6 +109,8 @@ object Store {
         if (::json.isInitialized) return
         prefs = ctx.getSharedPreferences("secreto", Context.MODE_PRIVATE)
         _extraHoy.value = leerExtra()
+        _sinAvanzar.value = prefs.getBoolean("sin_avanzar", false)
+        _conLugar.value = prefs.getBoolean("lugar", false)
         json = File(ctx.filesDir, "carretes.json")
         dirCarretes = File(ctx.filesDir, "carretes").apply { mkdirs() }
         _carretes.value = leer()
@@ -117,10 +139,45 @@ object Store {
     fun fotosHoy(): Int {
         val zona = ZoneId.systemDefault()
         val hoy = LocalDate.now(zona)
-        return _carretes.value.sumOf { c ->
+        val enCarretes = _carretes.value.sumOf { c ->
             c.fotos.count { Instant.ofEpochMilli(it.hechaEn).atZone(zona).toLocalDate() == hoy }
         }
+        // Lo apuntado aparte cuenta aunque luego se borre alguna foto.
+        val apuntadas = if (prefs.getString("dia_fecha", "") == hoy.toString()) prefs.getInt("dia_n", 0) else 0
+        return maxOf(enCarretes, apuntadas)
     }
+
+    private fun apuntarFotoHoy() {
+        val hoy = LocalDate.now().toString()
+        val n = if (prefs.getString("dia_fecha", "") == hoy) prefs.getInt("dia_n", 0) else fotosHoy()
+        prefs.edit().putString("dia_fecha", hoy).putInt("dia_n", n + 1).apply()
+    }
+
+    /** Si después de la última foto aún no se ha pasado el carrete con la rueda. */
+    private val _sinAvanzar = MutableStateFlow(false)
+    val sinAvanzar: StateFlow<Boolean> = _sinAvanzar
+
+    fun ponerSinAvanzar(si: Boolean) {
+        _sinAvanzar.value = si
+        prefs.edit().putBoolean("sin_avanzar", si).apply()
+    }
+
+    /** Carretes revelados en total (aunque luego se hayan borrado). */
+    fun carretesRevelados(): Int =
+        maxOf(prefs.getInt("revelados", 0), _carretes.value.count { it.estado == Estado.REVELADO })
+
+    fun desbloqueado(t: TipoCarrete) = carretesRevelados() >= t.desbloqueo
+
+    /** Guardar el lugar de cada foto (desactivado de entrada). */
+    private val _conLugar = MutableStateFlow(false)
+    val conLugar: StateFlow<Boolean> = _conLugar
+
+    fun ponerConLugar(si: Boolean) {
+        _conLugar.value = si
+        prefs.edit().putBoolean("lugar", si).apply()
+    }
+
+    fun preferencias() = prefs
 
     fun limiteHoy(): Int = Config.LIMITE_DIARIO + leerExtra().also { _extraHoy.value = it }
 
@@ -146,6 +203,7 @@ object Store {
         )
         reemplazar(enviado)
         nuevoCarrete(actual.tipo)
+        ponerSinAvanzar(false)
         return enviado
     }
 
@@ -155,6 +213,7 @@ object Store {
      */
     @Synchronized
     fun anadirFoto(foto: Foto): Carrete? {
+        apuntarFotoHoy()
         val actual = enCamara()
         val conFoto = actual.copy(fotos = actual.fotos + foto)
         if (!conFoto.lleno) {
@@ -169,14 +228,25 @@ object Store {
         )
         reemplazar(enviado)
         nuevoCarrete(actual.tipo)
+        ponerSinAvanzar(false)
         return enviado
+    }
+
+    /** Cambia cuánto tarda el laboratorio con un carrete que se está revelando. */
+    @Synchronized
+    fun cambiarRevelado(id: Long, r: Revelado): Carrete? {
+        val c = get(id) ?: return null
+        if (c.estado != Estado.REVELANDO) return null
+        val nuevo = c.copy(revelado = r, listoEn = c.enviadoEn + r.horas * 3_600_000L)
+        reemplazar(nuevo)
+        return nuevo
     }
 
     /** Cambia el tipo del carrete de la cámara (solo si aún no tiene fotos). */
     @Synchronized
     fun elegirTipo(tipo: TipoCarrete) {
         val c = enCamara()
-        if (c.fotos.isEmpty()) reemplazar(c.copy(tipo = tipo))
+        if (c.fotos.isEmpty() && desbloqueado(tipo)) reemplazar(c.copy(tipo = tipo))
     }
 
     @Synchronized
@@ -197,6 +267,7 @@ object Store {
 
     @Synchronized
     fun marcarRevelado(id: Long, uris: Map<String, String>) {
+        prefs.edit().putInt("revelados", carretesRevelados() + 1).apply()
         get(id)?.let { c ->
             reemplazar(
                 c.copy(
@@ -237,6 +308,18 @@ object Store {
         get(id)?.let { reemplazar(it.copy(listoEn = System.currentTimeMillis())) }
     }
 
+    /** Vuelve a leer todo del disco (tras recuperar una copia de seguridad). */
+    @Synchronized
+    fun recargar() {
+        _carretes.value = leer()
+        if (_carretes.value.none { it.estado == Estado.EN_CAMARA }) nuevoCarrete()
+        _extraHoy.value = leerExtra()
+        _sinAvanzar.value = prefs.getBoolean("sin_avanzar", false)
+        _conLugar.value = prefs.getBoolean("lugar", false)
+    }
+
+    fun rutaJson(): File = json
+
     private fun nuevoCarrete(tipo: TipoCarrete = TipoCarrete.COLOR_400) {
         val numero = (_carretes.value.maxOfOrNull { it.numero } ?: 0) + 1
         val c = Carrete(System.currentTimeMillis(), numero, Estado.EN_CAMARA, emptyList(), tipo = tipo)
@@ -261,12 +344,15 @@ object Store {
                         .put("uri", it.uri ?: JSONObject.NULL).put("selfie", it.selfie)
                         .put("ed", it.edicion?.toJson() ?: JSONObject.NULL)
                         .put("editada", it.editada ?: JSONObject.NULL)
+                        .put("lat", it.lat ?: JSONObject.NULL).put("lon", it.lon ?: JSONObject.NULL)
+                        .put("lugar", it.lugar ?: JSONObject.NULL)
                 )
             }
             arr.put(
                 JSONObject().put("id", c.id).put("n", c.numero).put("estado", c.estado.name)
                     .put("enviado", c.enviadoEn).put("listo", c.listoEn).put("fotos", fotos)
                     .put("nombre", c.nombre).put("tipo", c.tipo.name).put("visto", c.visto)
+                    .put("revelado", c.revelado.name)
             )
         }
         val tmp = File(json.parentFile, "carretes.json.tmp")
@@ -302,6 +388,9 @@ object Store {
                             selfie = f.optBoolean("selfie"),
                             edicion = Edicion.de(f.optJSONObject("ed")),
                             editada = f.textoONull("editada"),
+                            lat = if (!f.has("lat") || f.isNull("lat")) null else f.optDouble("lat").takeIf { !it.isNaN() },
+                            lon = if (!f.has("lon") || f.isNull("lon")) null else f.optDouble("lon").takeIf { !it.isNaN() },
+                            lugar = if (f.has("lugar")) f.textoONull("lugar") else null,
                         )
                     },
                     enviadoEn = o.optLong("enviado"),
@@ -310,6 +399,7 @@ object Store {
                     tipo = runCatching { TipoCarrete.valueOf(o.optString("tipo")) }.getOrDefault(TipoCarrete.COLOR_400),
                     // Los carretes revelados antes de existir el sobre cuentan como ya abiertos.
                     visto = if (o.has("visto")) o.getBoolean("visto") else estado == Estado.REVELADO,
+                    revelado = runCatching { Revelado.valueOf(o.optString("revelado")) }.getOrDefault(Revelado.NORMAL),
                 )
             }
         }.getOrDefault(emptyList())

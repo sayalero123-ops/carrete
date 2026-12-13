@@ -25,17 +25,26 @@ Necesita Android 10 o superior. No usa internet: todo se queda en el móvil.
 
 ## Cómo funciona
 
-- **Visor pequeño**, como mirar por la mirilla de plástico. El contador de arriba
+- **Visor pequeño**, como mirar por la mirilla de plástico. El contador de rueda
   dice cuántas fotos te quedan.
+- **Rueda de avance**: después de cada foto hay que pasar el carrete deslizando la
+  rueda hacia la izquierda (clic, clic, clic). Hasta entonces no se puede disparar.
+- **Avisos**: si hay muy poca luz y no has puesto el flash, o estás demasiado
+  cerca, se enciende un piloto rojo y vibra; si disparas igual, pita. La foto sale
+  igual (mal).
 - **Flash**: púlsalo y espera a que cargue (pita y se enciende la luz verde).
   Se gasta con la siguiente foto, como en las de verdad.
 - **Límite diario**: 10 fotos al día. A medianoche se renueva.
-- **Revelado**: al terminar el carrete, la app apunta la hora a la que estará
-  revelado. Cuando vuelvas a abrirla a partir de esa hora, las fotos aparecen en
-  **Fotos** y también en la galería, en `Pictures/Carrete`.
-  La app no se queda funcionando en segundo plano.
-- **Aspecto de carrete**: colores cálidos, grano, viñeta, poca nitidez y la fecha
+- **Revelado**: al terminar el carrete eliges cómo se revela: **exprés** (1 hora,
+  y se nota: más grano, negros lavados y algún churrete), **normal** (24 horas) o
+  **con mimo** (una semana, más fino y con mejor color). Se puede cambiar mientras
+  está en el laboratorio. A la hora de recogida te llega un aviso, y las fotos
+  aparecen en **Fotos** y en la galería, en `Pictures/Carrete`.
+  La app no se queda funcionando en segundo plano: solo deja una alarma a esa hora.
+- **Aspecto de carrete**: un punto cálido, grano, viñeta, poca nitidez y la fecha
   naranja en la esquina.
+- **📍 Lugar** (desactivado de entrada): guarda la zona aproximada donde hiciste
+  cada foto; sale en el dorso y se puede abrir en el mapa. No sale de la app.
 
 ## No todas salen bien
 
@@ -61,8 +70,10 @@ Al estrenar un carrete puedes elegir cuál metes (toca la etiqueta roja de arrib
 - **Blanco y negro**: con contraste y algo más de grano.
 - **Color 800**: aguanta mejor la poca luz, a cambio de más grano.
 - **Caducado**: colores raros y desvaídos, cada carrete a su manera.
+- Y otros que se desbloquean según vas revelando carretes: **Verano**, **Invierno**
+  y **Cine**.
 
-Con **◑ Selfie** cambias a la cámara delantera; si usas el flash, la pantalla se
+Con **◑** cambias a la cámara delantera; si usas el flash, la pantalla se
 pone blanca para iluminarte.
 
 ## Tus fotos
@@ -88,6 +99,12 @@ En **Fotos** está el laboratorio:
   adhesiva, flechas, caritas, un círculo para señalar a alguien o unas palabras
   a mano. El revelado original no se toca: puedes deshacerlo cuando quieras.
 - **Borrar** (🗑): se va de la app y de la galería.
+- **Elegir varias**: mantén pulsada una foto y toca las demás para compartirlas,
+  borrarlas o montar una **página de álbum de recortes** (hasta 6 fotos torcidas,
+  con cinta adhesiva y lo que escribiste en su dorso debajo).
+- **Recuerdos**: el día que se cumple un mes o un año de un carrete, te lo recuerda.
+- **Copia de seguridad** (⋮ en el laboratorio): todo en un `.zip` (carretes, notas,
+  retoques, copias limpias) para cambiar de móvil o reinstalar sin perder nada.
 
 Lo que montas para Instagram se guarda también en `Pictures/Carrete/Instagram`.
 

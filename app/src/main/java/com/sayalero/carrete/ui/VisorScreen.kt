@@ -241,6 +241,22 @@ private fun Dorso(c: Carrete, f: Foto, modifier: Modifier) {
             color = Color(0xFF9A8F7A), fontSize = 10.sp, fontFamily = FontFamily.Monospace, letterSpacing = 1.sp,
         )
         Text(fechaHora(f.hechaEn), color = Color(0xFF9A8F7A), fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+        if (f.lat != null && f.lon != null) {
+            val ctx = LocalContext.current
+            // El nombre del sitio se busca una vez y se queda guardado.
+            LaunchedEffect(ref, f.lugar) {
+                if (f.lugar == null) Lugar.nombre(ctx, f.lat, f.lon)?.let { n -> Store.cambiarFoto(ref) { it.copy(lugar = n) } }
+            }
+            Text(
+                "📍 " + (f.lugar ?: "%.3f, %.3f".format(java.util.Locale.ROOT, f.lat, f.lon)) + " · ver en el mapa",
+                color = Color(0xFF7A6F5A), fontSize = 11.sp, fontFamily = FontFamily.Monospace,
+                modifier = Modifier.clickable {
+                    val geo = android.net.Uri.parse("geo:${f.lat},${f.lon}?q=${f.lat},${f.lon}")
+                    runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, geo)) }
+                        .onFailure { android.widget.Toast.makeText(ctx, "No hay ninguna app de mapas", android.widget.Toast.LENGTH_SHORT).show() }
+                }.padding(vertical = 4.dp),
+            )
+        }
         Spacer(Modifier.height(18.dp))
         BasicTextField(
             value = texto,

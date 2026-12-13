@@ -15,8 +15,8 @@ android {
         applicationId = "com.sayalero.carrete"
         minSdk = 29
         targetSdk = 37
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
     }
 
     // Firma de la versión para instalar sin adb. Las claves están fuera de git

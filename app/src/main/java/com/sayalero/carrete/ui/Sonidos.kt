@@ -45,8 +45,58 @@ class Sonidos {
             }
     }
 
+    /** Trinquete de la rueda: un chasquido corto y seco (con un poco de plástico). */
+    private val trinquete: AudioTrack by lazy {
+        val rate = 44_100
+        val n = rate * 18 / 1000
+        val rnd = java.util.Random(7)
+        val pcm = ShortArray(n) { i ->
+            val env = kotlin.math.exp(-i / (rate * 0.0022))
+            val ruido = rnd.nextGaussian() * 0.5
+            val tono = sin(2 * PI * 1900 * i / rate) * 0.5
+            ((ruido + tono) * env * 0.35 * Short.MAX_VALUE).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        estatico(pcm, rate)
+    }
+
+    /** Doble pitido de aviso (poca luz, demasiado cerca). */
+    private val pitidoAviso: AudioTrack by lazy {
+        val rate = 44_100
+        val n = rate * 260 / 1000
+        val pcm = ShortArray(n) { i ->
+            val t = i / rate.toDouble()
+            val suena = t < 0.09 || (t > 0.15 && t < 0.24)
+            if (!suena) 0 else (sin(2 * PI * 2700 * t) * 0.12 * Short.MAX_VALUE).toInt().toShort()
+        }
+        estatico(pcm, rate)
+    }
+
+    private fun estatico(pcm: ShortArray, rate: Int): AudioTrack = AudioTrack.Builder()
+        .setAudioAttributes(
+            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+        )
+        .setAudioFormat(
+            AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
+        )
+        .setTransferMode(AudioTrack.MODE_STATIC)
+        .setBufferSizeInBytes(pcm.size * 2)
+        .build().also { it.write(pcm, 0, pcm.size) }
+
+    private fun tocar(t: AudioTrack) = runCatching {
+        if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop()
+        t.reloadStaticData()
+        t.play()
+    }
+
+    fun clic() = tocar(trinquete)
+    fun aviso() = tocar(pitidoAviso)
+
     fun liberar() {
         obturador.release()
         pitido?.release()
+        runCatching { trinquete.release() }
+        runCatching { pitidoAviso.release() }
     }
 }

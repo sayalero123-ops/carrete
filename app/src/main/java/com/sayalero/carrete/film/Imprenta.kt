@@ -201,4 +201,105 @@ object Imprenta {
         }
         return b
     }
+
+    enum class Fondo(val nombre: String) { KRAFT("Cartón"), NEGRO("Álbum negro"), CREMA("Cartulina") }
+
+    /**
+     * Página de álbum de recortes: hasta 6 fotos como copias de papel, torcidas, con
+     * cinta adhesiva, lo escrito en su dorso (o la fecha) a mano debajo y algún garabato.
+     */
+    fun pagina(fotos: List<Pair<Bitmap, String>>, titulo: String, fondo: Fondo, semilla: Long): Bitmap {
+        val b = Bitmap.createBitmap(ANCHO, ALTO_POST, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        when (fondo) {
+            Fondo.KRAFT -> fondo(c, ANCHO, ALTO_POST, Color.rgb(200, 164, 122), Color.rgb(150, 112, 74), semilla)
+            Fondo.NEGRO -> fondo(c, ANCHO, ALTO_POST, Color.rgb(44, 40, 38), Color.rgb(18, 16, 15), semilla)
+            Fondo.CREMA -> fondo(c, ANCHO, ALTO_POST, Color.rgb(246, 240, 226), Color.rgb(222, 211, 190), semilla)
+        }
+        val tinta = if (fondo == Fondo.CREMA) Color.rgb(40, 44, 90) else Color.rgb(250, 246, 236)
+        val rnd = SplittableRandom(semilla)
+        val mano = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tinta
+            typeface = Typeface.create("cursive", Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        mano.textSize = 74f
+        c.drawText(titulo, ANCHO / 2f, 108f, mano)
+
+        // Huecos según cuántas fotos haya (centro x, centro y, ancho máx, alto máx), en fracciones.
+        val n = fotos.size.coerceIn(1, 6)
+        val huecos: List<FloatArray> = when (n) {
+            1 -> listOf(floatArrayOf(0.5f, 0.54f, 0.8f, 0.72f))
+            2 -> listOf(floatArrayOf(0.31f, 0.42f, 0.5f, 0.5f), floatArrayOf(0.69f, 0.66f, 0.5f, 0.5f))
+            3 -> listOf(floatArrayOf(0.27f, 0.33f, 0.46f, 0.38f), floatArrayOf(0.73f, 0.37f, 0.46f, 0.38f),
+                floatArrayOf(0.46f, 0.775f, 0.46f, 0.38f))
+            4 -> listOf(floatArrayOf(0.28f, 0.34f, 0.44f, 0.36f), floatArrayOf(0.72f, 0.36f, 0.44f, 0.36f),
+                floatArrayOf(0.29f, 0.73f, 0.44f, 0.36f), floatArrayOf(0.71f, 0.75f, 0.44f, 0.36f))
+            5 -> listOf(floatArrayOf(0.27f, 0.3f, 0.4f, 0.3f), floatArrayOf(0.73f, 0.31f, 0.4f, 0.3f),
+                floatArrayOf(0.5f, 0.55f, 0.4f, 0.3f), floatArrayOf(0.26f, 0.8f, 0.4f, 0.3f), floatArrayOf(0.74f, 0.8f, 0.4f, 0.3f))
+            else -> listOf(floatArrayOf(0.26f, 0.29f, 0.4f, 0.27f), floatArrayOf(0.74f, 0.3f, 0.4f, 0.27f),
+                floatArrayOf(0.27f, 0.555f, 0.4f, 0.27f), floatArrayOf(0.73f, 0.56f, 0.4f, 0.27f),
+                floatArrayOf(0.26f, 0.82f, 0.4f, 0.27f), floatArrayOf(0.74f, 0.82f, 0.4f, 0.27f))
+        }
+        val coloresCinta = listOf(0xFFF7C8D8.toInt(), 0xFFFFE08A.toInt(), 0xFFB9E3C6.toInt(), 0xFFBFD7F5.toInt(), 0xFFF4B183.toInt())
+        fotos.take(n).forEachIndexed { i, (foto, pie) ->
+            val (fx, fy, fw, fh) = huecos[i].toList()
+            val cx = ANCHO * fx + (rnd.nextFloat() - 0.5f) * 30f
+            val cy = ALTO_POST * fy + (rnd.nextFloat() - 0.5f) * 24f
+            val grados = (rnd.nextFloat() - 0.5f) * 12f
+            val maxW = ANCHO * fw
+            val maxH = ALTO_POST * fh * (if (pie.isNotBlank()) 0.86f else 1f)
+            copia(c, foto, cx, cy, maxW, maxH, grados)
+
+            // Tamaño real de la copia, para poner la cinta en sus esquinas y el pie debajo.
+            val escala = min(maxW / foto.width, maxH / foto.height)
+            val medioW = foto.width * escala / 2
+            val medioH = foto.height * escala / 2
+            val esquinas = listOf(-1f to -1f, 1f to -1f).shuffled(java.util.Random(semilla + i)).take(1 + rnd.nextInt(2))
+            esquinas.forEach { (sx, sy) ->
+                val rad = Math.toRadians(grados.toDouble())
+                val ex = sx * medioW * 0.92f; val ey = sy * medioH * 0.96f
+                val x = cx + (ex * kotlin.math.cos(rad) - ey * kotlin.math.sin(rad)).toFloat()
+                val y = cy + (ex * kotlin.math.sin(rad) + ey * kotlin.math.cos(rad)).toFloat()
+                Decoraciones.dibujar(
+                    c,
+                    com.sayalero.carrete.data.Deco(
+                        id = semilla + i * 7 + (sx * 3).toLong(), tipo = com.sayalero.carrete.data.TipoDeco.CINTA,
+                        x = x / ANCHO, y = y / ALTO_POST, tam = 0.16f,
+                        giro = grados + sx * 40f + (rnd.nextFloat() - 0.5f) * 14f,
+                        color = coloresCinta[rnd.nextInt(coloresCinta.size)],
+                    ),
+                    ANCHO.toFloat(), ALTO_POST.toFloat(),
+                )
+            }
+            if (pie.isNotBlank()) {
+                mano.textSize = 40f
+                val texto = if (mano.measureText(pie) > maxW) {
+                    var t = pie
+                    while (t.length > 3 && mano.measureText("$t…") > maxW) t = t.dropLast(1)
+                    "$t…"
+                } else pie
+                c.save()
+                c.rotate(grados * 0.5f, cx, cy)
+                c.drawText(texto, cx, cy + medioH + 58f, mano)
+                c.restore()
+            }
+        }
+
+        // Un par de garabatos por los huecos.
+        val garabatos = listOf(com.sayalero.carrete.data.TipoDeco.CORAZON, com.sayalero.carrete.data.TipoDeco.BRILLOS,
+            com.sayalero.carrete.data.TipoDeco.ESTRELLA)
+        repeat(2) { k ->
+            Decoraciones.dibujar(
+                c,
+                com.sayalero.carrete.data.Deco(
+                    id = semilla * 3 + k, tipo = garabatos[rnd.nextInt(garabatos.size)],
+                    x = if (k == 0) 0.1f + rnd.nextFloat() * 0.12f else 0.8f + rnd.nextFloat() * 0.12f,
+                    y = 0.05f + rnd.nextFloat() * 0.05f, tam = 0.07f, giro = (rnd.nextFloat() - 0.5f) * 30f, color = tinta,
+                ),
+                ANCHO.toFloat(), ALTO_POST.toFloat(),
+            )
+        }
+        return b
+    }
 }

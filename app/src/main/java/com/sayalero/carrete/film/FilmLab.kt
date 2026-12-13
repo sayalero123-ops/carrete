@@ -41,6 +41,12 @@ object FilmLab {
     private const val EV_CAMARA = 11.6
     private const val OBTURACION_S = 1.0 / 125
 
+    /** Avisos de la cámara: tan oscuro que sin flash saldrá muy oscura. */
+    fun pocaLuz(ev100: Double?) = ev100 != null && ev100 - EV_CAMARA < -2.5
+
+    /** Más cerca de lo que enfoca la lente de foco fijo. */
+    fun demasiadoCerca(distanciaM: Double?) = distanciaM != null && distanciaM < 0.6
+
     /**
      * Revela una foto en [destino]. Si le ha tocado algún defecto del carrete (dedo, pelo,
      * polvo, fuga de luz...), guarda también en [destinoLimpia] la misma foto sin ellos
@@ -179,6 +185,15 @@ object FilmLab {
                         }
                         p.con(grano = base.grano * 1.4f, pasosExtra = -0.5, saturacion = 0.85f, desvanecido = 22f)
                     }
+                    // Dorado de tarde de verano: cálido, con color y negros algo lavados.
+                    TipoCarrete.VERANO -> Personalidad(1.045f, 1.01f, 0.92f, 5f, 2f, -4f, base.probFuga, base.grano)
+                        .con(saturacion = 1.12f, desvanecido = 8f)
+                    // Invierno: frío y suave.
+                    TipoCarrete.FRIO -> Personalidad(0.965f, 1.0f, 1.055f, -2f, 1f, 5f, base.probFuga, base.grano)
+                        .con(saturacion = 0.9f, desvanecido = 5f)
+                    // Cine: sombras verdeazuladas, luces cálidas, algo más sensible.
+                    TipoCarrete.CINE -> Personalidad(1.035f, 0.995f, 0.95f, -7f, 3f, 9f, base.probFuga, base.grano * 1.15f)
+                        .con(pasosExtra = 0.3, saturacion = 0.97f)
                 }
             }
 

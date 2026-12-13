@@ -69,6 +69,7 @@ fun AlbumScreen(
     volver: () -> Unit,
     abrirFoto: (List<RefFoto>, Int) -> Unit,
     diapositivas: () -> Unit,
+    abrirPagina: (List<RefFoto>, String) -> Unit,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -80,6 +81,9 @@ fun AlbumScreen(
         return
     }
     var renombrando by remember { mutableStateOf(false) }
+    var elegidas by remember { mutableStateOf<List<RefFoto>>(emptyList()) }
+    var eligiendo by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = eligiendo || elegidas.isNotEmpty()) { elegidas = emptyList(); eligiendo = false }
     var trabajando by remember { mutableStateOf<String?>(null) }
 
     // Sobre del laboratorio la primera vez que se abre un carrete revelado
@@ -113,10 +117,29 @@ fun AlbumScreen(
             Chip("▶ Diapositivas", onClick = diapositivas)
             Chip("▦ Hoja de contactos") { exportar("Montando la hoja de contactos…") { Exportar.hojaContactos(ctx, c) } }
             Chip("⧉ Carrusel Instagram") { exportar("Preparando el carrusel…") { Exportar.carrusel(ctx, c) } }
+            Chip("✂ Página de recortes") {
+                if (c.fotos.size <= MAX_PAGINA) abrirPagina(c.fotos.map { RefFoto(c.id, it.archivo) }, c.titulo)
+                else eligiendo = true
+            }
         }
         trabajando?.let { Text(it, color = Amarillo, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp)) }
         val refs = c.fotos.map { RefFoto(c.id, it.archivo) }
-        CuadriculaFotos(c.fotos.map { Triple(Store.visible(c, it), it.favorita, it.restaurada) }) { abrirFoto(refs, it) }
+        if (eligiendo && elegidas.isEmpty()) {
+            Text(
+                "Elige hasta $MAX_PAGINA fotos para la página (tócalas) y pulsa ✂.",
+                color = Amarillo, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
+        }
+        if (elegidas.isNotEmpty()) {
+            BarraSeleccion(elegidas, salir = { elegidas = emptyList(); eligiendo = false }) { abrirPagina(it, c.titulo) }
+        }
+        CuadriculaFotos(
+            c.fotos.map { Triple(Store.visible(c, it), it.favorita, it.restaurada) },
+            elegidas = elegidas.mapNotNull { e -> refs.indexOf(e).takeIf { it >= 0 } }.toSet(),
+            elegir = { i -> refs[i].let { elegidas = if (it in elegidas) elegidas - it else elegidas + it } },
+        ) { i ->
+            if (eligiendo) elegidas = elegidas + refs[i] else abrirFoto(refs, i)
+        }
     }
 
     if (renombrando) {

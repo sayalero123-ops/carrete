@@ -10,6 +10,7 @@ import android.provider.MediaStore
 import com.sayalero.carrete.Config
 import com.sayalero.carrete.data.Carrete
 import com.sayalero.carrete.data.Foto
+import com.sayalero.carrete.data.RefFoto
 import com.sayalero.carrete.data.Store
 import com.sayalero.carrete.film.Imprenta
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +59,33 @@ object Exportar {
             guardar(ctx, Imprenta.hojaContactos(minis, c.titulo, c.tipo.nombre), "${nombreArchivo(c)}_contactos")
         } ?: return
         compartir(ctx, listOf(uri))
+    }
+
+    /** Página de álbum de recortes con esas fotos (en pequeño si es para la vista previa). */
+    suspend fun pagina(refs: List<RefFoto>, titulo: String, fondo: Imprenta.Fondo, semilla: Long, lado: Int = 900) =
+        withContext(Dispatchers.Default) {
+            val fotos = refs.take(6).mapNotNull { Store.foto(it) }.mapNotNull { (c, f) ->
+                val b = Imprenta.cargar(Store.visible(c, f), lado) ?: return@mapNotNull null
+                b to (f.nota.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: fechaCorta(f.hechaEn))
+            }
+            Imprenta.pagina(fotos, titulo, fondo, semilla)
+        }
+
+    suspend fun guardarPagina(ctx: Context, refs: List<RefFoto>, titulo: String, fondo: Imprenta.Fondo, semilla: Long) {
+        val b = pagina(refs, titulo, fondo, semilla, lado = 1000)
+        val uri = withContext(Dispatchers.IO) {
+            guardar(ctx, b, "pagina_${titulo.lowercase().replace(Regex("[^a-z0-9áéíóúñü]+"), "_").trim('_')}_$semilla")
+        } ?: return
+        compartir(ctx, listOf(uri))
+    }
+
+    private fun fechaCorta(ms: Long) = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("es-ES"))
+        .format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()))
+
+    /** Varias fotos tal cual. */
+    fun compartirVarias(ctx: Context, fotos: List<Foto>) {
+        val uris = fotos.mapNotNull { f -> f.uri?.let { Uri.parse(it) } }
+        if (uris.isNotEmpty()) compartir(ctx, uris)
     }
 
     /** Comparte la foto tal cual (la que está en la galería). */

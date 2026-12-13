@@ -81,6 +81,7 @@ object FilmLab {
 
         // 6. Defectos físicos del negativo y del carrete.
         defecto = defectos(bmp, toma, luz, rnd) || defecto
+        guardarEsquina(bmp, destino)
         ponerFecha(bmp, toma.hechaEn)
         guardarJpeg(bmp, destino)
         if (!defecto) {
@@ -94,10 +95,33 @@ object FilmLab {
         colorear(px, w, h, toma, carrete, rnd, limpia = true)
         luz = halo(px, w, h, carrete.bn)
         bmp.setPixels(px, 0, w, 0, 0, w, h)
+        guardarEsquina(bmp, destinoLimpia)
         ponerFecha(bmp, toma.hechaEn)
         guardarJpeg(bmp, destinoLimpia)
         bmp.recycle()
         return true
+    }
+
+    /**
+     * Junto a cada foto se guarda la esquina de abajo a la derecha tal y como estaba antes
+     * de imprimir la fecha: así al retocarla se puede quitar la fecha o volver a ponerla
+     * en su sitio después de recortar.
+     */
+    fun esquinaFecha(foto: File) = File(foto.parentFile, foto.nameWithoutExtension + "_esq.png")
+
+    /** Zona (de la esquina al borde) que ocupa la fecha en una foto de w×h. */
+    fun zonaFecha(w: Int, h: Int): android.graphics.Rect {
+        val corto = min(w, h)
+        val ancho = (corto * 0.48f).toInt().coerceAtMost(w)
+        val alto = (corto * 0.15f).toInt().coerceAtMost(h)
+        return android.graphics.Rect(w - ancho, h - alto, w, h)
+    }
+
+    private fun guardarEsquina(bmp: Bitmap, destino: File) {
+        val z = zonaFecha(bmp.width, bmp.height)
+        val esq = Bitmap.createBitmap(bmp, z.left, z.top, z.width(), z.height())
+        runCatching { esquinaFecha(destino).outputStream().use { esq.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        esq.recycle()
     }
 
     private fun guardarJpeg(bmp: Bitmap, destino: File) {
@@ -611,7 +635,7 @@ object FilmLab {
         '5' to "afgcd", '6' to "afgedc", '7' to "abc", '8' to "abcdefg", '9' to "abcdfg",
     )
 
-    private fun ponerFecha(b: Bitmap, hechaEn: Long) {
+    fun ponerFecha(b: Bitmap, hechaEn: Long) {
         val texto = DateTimeFormatter.ofPattern("''yy MM dd")
             .format(Instant.ofEpochMilli(hechaEn).atZone(ZoneId.systemDefault()))
         val canvas = Canvas(b)

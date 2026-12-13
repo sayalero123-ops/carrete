@@ -82,6 +82,13 @@ En **Fotos** está el laboratorio:
 - Del carrete entero: **pase de diapositivas**, **hoja de contactos** (como la del
   laboratorio) y **carrusel para Instagram**.
 
+- **Retocar** (✎): brillo, contraste, calidez, color, blanco y negro, recortar
+  y girar, quitar o poner la fecha naranja, más o menos grano, y **decorarla**
+  como una copia de papel: corazones y estrellas de rotulador, brillitos, cinta
+  adhesiva, flechas, caritas, un círculo para señalar a alguien o unas palabras
+  a mano. El revelado original no se toca: puedes deshacerlo cuando quieras.
+- **Borrar** (🗑): se va de la app y de la galería.
+
 Lo que montas para Instagram se guarda también en `Pictures/Carrete/Instagram`.
 
 ## Compilar

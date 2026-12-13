@@ -35,9 +35,16 @@ data class Foto(
     /** Dónde está en la galería del móvil (tras revelar). */
     val uri: String? = null,
     val selfie: Boolean = false,
+    /** Retoque hecho a mano tras revelar (null si no se ha tocado). */
+    val edicion: Edicion? = null,
+    /** Archivo con el retoque aplicado (cambia de nombre en cada retoque). */
+    val editada: String? = null,
 ) {
-    /** El archivo que se enseña: la copia limpia si se ha restaurado. */
-    val visible get() = if (restaurada && limpia != null) limpia else archivo
+    /** Lo revelado sin retocar: la copia limpia si se ha restaurado. */
+    val revelada get() = if (restaurada && limpia != null) limpia else archivo
+
+    /** El archivo que se enseña: el retocado si lo hay. */
+    val visible get() = editada ?: revelada
 }
 
 data class Carrete(
@@ -91,6 +98,7 @@ object Store {
     fun dir(c: Carrete) = File(dirCarretes, c.id.toString()).apply { mkdirs() }
     fun archivo(c: Carrete, f: Foto) = File(dir(c), f.archivo)
     fun visible(c: Carrete, f: Foto) = File(dir(c), f.visible)
+    fun revelada(c: Carrete, f: Foto) = File(dir(c), f.revelada)
     fun limpia(c: Carrete, f: Foto) = f.limpia?.let { File(dir(c), it) }
 
     @Synchronized
@@ -198,6 +206,29 @@ object Store {
         }
     }
 
+    /**
+     * Quita una foto revelada del carrete y borra sus archivos. Si el carrete se queda
+     * vacío, desaparece también.
+     */
+    @Synchronized
+    fun quitarFoto(ref: RefFoto) {
+        val (c, f) = foto(ref) ?: return
+        if (c.estado != Estado.REVELADO) return
+        listOfNotNull(f.archivo, f.limpia, f.editada).forEach { nombre ->
+            val a = File(dir(c), nombre)
+            a.delete()
+            com.sayalero.carrete.film.FilmLab.esquinaFecha(a).delete()
+        }
+        val resto = c.fotos.filter { it.archivo != f.archivo }
+        if (resto.isEmpty()) {
+            _carretes.value = _carretes.value.filter { it.id != c.id }
+            dir(c).deleteRecursively()
+            guardar()
+        } else {
+            reemplazar(c.copy(fotos = resto))
+        }
+    }
+
     /** Menú secreto: pone la hora de revelado a "ahora". */
     @Synchronized
     fun adelantar(id: Long) {
@@ -226,6 +257,8 @@ object Store {
                         .put("limpia", it.limpia ?: JSONObject.NULL).put("restaurada", it.restaurada)
                         .put("fav", it.favorita).put("nota", it.nota)
                         .put("uri", it.uri ?: JSONObject.NULL).put("selfie", it.selfie)
+                        .put("ed", it.edicion?.toJson() ?: JSONObject.NULL)
+                        .put("editada", it.editada ?: JSONObject.NULL)
                 )
             }
             arr.put(
@@ -265,6 +298,8 @@ object Store {
                             nota = f.optString("nota"),
                             uri = f.textoONull("uri"),
                             selfie = f.optBoolean("selfie"),
+                            edicion = Edicion.de(f.optJSONObject("ed")),
+                            editada = f.textoONull("editada"),
                         )
                     },
                     enviadoEn = o.optLong("enviado"),

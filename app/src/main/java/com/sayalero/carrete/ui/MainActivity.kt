@@ -29,6 +29,7 @@ sealed interface Pantalla {
     data class Album(val id: Long, val desde: Pantalla = Laboratorio) : Pantalla
     data class Visor(val refs: List<RefFoto>, val indice: Int, val desde: Pantalla) : Pantalla
     data class Diapositivas(val id: Long, val desde: Pantalla) : Pantalla
+    data class Editor(val ref: RefFoto, val desde: Pantalla) : Pantalla
 }
 
 class MainActivity : ComponentActivity() {
@@ -65,6 +66,7 @@ private fun App() {
     fun atras(p: Pantalla): Pantalla = when (p) {
         is Pantalla.Visor -> p.desde
         is Pantalla.Diapositivas -> p.desde
+        is Pantalla.Editor -> p.desde
         is Pantalla.Album -> p.desde
         else -> Pantalla.Camara
     }
@@ -93,7 +95,12 @@ private fun App() {
             abrirFoto = { refs, i -> pantalla = Pantalla.Visor(refs, i, p) },
             diapositivas = { pantalla = Pantalla.Diapositivas(p.id, p) },
         )
-        is Pantalla.Visor -> VisorScreen(p.refs, p.indice, volver = { pantalla = p.desde })
+        is Pantalla.Visor -> VisorScreen(
+            p.refs, p.indice,
+            volver = { pantalla = p.desde },
+            retocar = { ref, i -> pantalla = Pantalla.Editor(ref, p.copy(indice = i)) },
+        )
+        is Pantalla.Editor -> EditorScreen(p.ref, volver = { pantalla = p.desde })
         is Pantalla.Diapositivas -> DiapositivasScreen(p.id, volver = { pantalla = p.desde })
     }
 }

@@ -1,6 +1,15 @@
 package com.sayalero.carrete.ui
 
+import android.app.Activity
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.clip
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -58,12 +67,23 @@ private val PapelDorso = Color(0xFFF3EEE2)
 private val Tinta = Color(0xFF1F2A5A)
 
 @Composable
-fun VisorScreen(refs: List<RefFoto>, indice: Int, volver: () -> Unit) {
+fun VisorScreen(refs: List<RefFoto>, indice: Int, volver: () -> Unit, retocar: (RefFoto, Int) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val carretes by Store.carretes.collectAsState()
     val fotos = remember(carretes, refs) { refs.mapNotNull { Store.foto(it) } }
-    if (fotos.isEmpty()) return
+    var borrando by remember { mutableStateOf<RefFoto?>(null) }
+    var pendienteDePermiso by remember { mutableStateOf<RefFoto?>(null) }
+    val permisoBorrar = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        val r = pendienteDePermiso ?: return@rememberLauncherForActivityResult
+        pendienteDePermiso = null
+        if (res.resultCode == Activity.RESULT_OK) scope.launch { Lab.borrarConPermiso(ctx, r) }
+    }
+    if (fotos.isEmpty()) {
+        // Se ha borrado la última.
+        LaunchedEffect(Unit) { volver() }
+        return
+    }
     val pager = rememberPagerState(initialPage = indice.coerceIn(0, fotos.size - 1)) { fotos.size }
     var girada by remember { mutableStateOf(false) }
     var menuCompartir by remember { mutableStateOf(false) }
@@ -101,16 +121,19 @@ fun VisorScreen(refs: List<RefFoto>, indice: Int, volver: () -> Unit) {
                 Text(it, color = Amarillo, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
             }
             Row(
-                Modifier.background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                Modifier.background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(24.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Boton(if (f.favorita) "★" else "☆", if (f.favorita) Amarillo else Crema) {
+                Boton(if (f.favorita) "★" else "☆", "Favorita", if (f.favorita) Amarillo else Crema) {
                     Store.cambiarFoto(ref) { it.copy(favorita = !it.favorita) }
                 }
-                Boton("↻ Dorso", Crema) { girada = !girada }
+                Boton("↻", "Dorso", Crema) { girada = !girada }
+                Boton("✎", if (f.edicion != null) "Retocada" else "Retocar", if (f.edicion != null) Amarillo else Crema) {
+                    girada = false
+                    retocar(ref, pager.currentPage)
+                }
                 Box {
-                    Boton("⤴ Compartir", Crema) { menuCompartir = true }
+                    Boton("⤴", "Compartir", Crema) { menuCompartir = true }
                     DropdownMenu(menuCompartir, { menuCompartir = false }) {
                         DropdownMenuItem({ Text("Foto") }, onClick = {
                             menuCompartir = false; Exportar.compartirFoto(ctx, f)
@@ -129,36 +152,68 @@ fun VisorScreen(refs: List<RefFoto>, indice: Int, volver: () -> Unit) {
                 }
                 // Solo aparece si la foto tiene copia limpia (le tocó algún defecto del carrete).
                 if (f.limpia != null) {
-                    Boton(if (f.restaurada) "↺ Original" else "✨ Restaurar", Amarillo) {
+                    Boton(if (f.restaurada) "↺" else "✨", if (f.restaurada) "Original" else "Restaurar", Amarillo) {
                         val limpia = !f.restaurada
+                        aviso = "Sacando la otra copia…"
                         scope.launch {
                             Lab.restaurar(ctx, ref, limpia)
                             aviso = if (limpia) "Foto restaurada sin defectos" else "Has vuelto a la original"
                         }
                     }
                 }
+                Boton("🗑", "Borrar", Crema) { borrando = ref }
             }
         }
+    }
+
+    borrando?.let { r ->
+        AlertDialog(
+            onDismissRequest = { borrando = null },
+            title = { Text("¿Borrar esta foto?") },
+            text = { Text("Se borrará de Carrete y de la galería del móvil. No se puede deshacer.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    borrando = null
+                    scope.launch {
+                        val permiso = Lab.borrar(ctx, r)
+                        if (permiso != null) {
+                            pendienteDePermiso = r
+                            permisoBorrar.launch(IntentSenderRequest.Builder(permiso).build())
+                        } else {
+                            aviso = "Foto borrada"
+                        }
+                    }
+                }) { Text("Borrar", color = LuzRoja) }
+            },
+            dismissButton = { TextButton(onClick = { borrando = null }) { Text("Cancelar") } },
+        )
     }
 }
 
 @Composable
-private fun Boton(texto: String, color: Color, onClick: () -> Unit) = Text(
-    texto,
-    color = color,
-    fontSize = 15.sp,
-    fontWeight = FontWeight.Bold,
-    modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
-)
+private fun Boton(icono: String, texto: String, color: Color, onClick: () -> Unit) = Column(
+    Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 7.dp, vertical = 6.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+) {
+    Text(icono, color = color, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    Text(texto, color = color.copy(alpha = 0.85f), fontSize = 10.sp)
+}
 
 /** La foto como copia de papel; al darle la vuelta se ve el dorso, donde se puede escribir. */
 @Composable
 private fun FotoConDorso(c: Carrete, f: Foto, girada: Boolean) {
     val angulo by animateFloatAsState(if (girada) 180f else 0f, tween(550), label = "giro")
+    // Proporción de la copia (cambia si se ha recortado o girado).
+    val archivo = Store.visible(c, f)
+    val aspecto = remember(archivo) {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(archivo.path, o)
+        if (o.outWidth > 0 && o.outHeight > 0) o.outWidth / o.outHeight.toFloat() else 2f / 3f
+    }
     Box(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 90.dp), contentAlignment = Alignment.Center) {
         Box(
             Modifier
-                .aspectRatio(2f / 3f, matchHeightConstraintsFirst = true)
+                .aspectRatio(aspecto, matchHeightConstraintsFirst = aspecto < 1f)
                 .graphicsLayer {
                     rotationY = angulo
                     cameraDistance = 16f * density
@@ -167,7 +222,7 @@ private fun FotoConDorso(c: Carrete, f: Foto, girada: Boolean) {
                 .background(if (angulo <= 90f) Color(0xFFF7F5EE) else PapelDorso)
         ) {
             if (angulo <= 90f) {
-                Miniatura(Store.visible(c, f), 1400, Modifier.fillMaxSize().padding(6.dp), escala = ContentScale.Fit)
+                Miniatura(archivo, 1400, Modifier.fillMaxSize().padding(6.dp), escala = ContentScale.Fit)
             } else {
                 Dorso(c, f, Modifier.fillMaxSize().graphicsLayer { rotationY = 180f })
             }

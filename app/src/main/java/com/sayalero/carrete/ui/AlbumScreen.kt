@@ -73,7 +73,12 @@ fun AlbumScreen(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val carretes by Store.carretes.collectAsState()
-    val c: Carrete = carretes.firstOrNull { it.id == id } ?: return
+    val c: Carrete? = carretes.firstOrNull { it.id == id }
+    if (c == null) {
+        // Se han borrado todas sus fotos.
+        LaunchedEffect(Unit) { volver() }
+        return
+    }
     var renombrando by remember { mutableStateOf(false) }
     var trabajando by remember { mutableStateOf<String?>(null) }
 

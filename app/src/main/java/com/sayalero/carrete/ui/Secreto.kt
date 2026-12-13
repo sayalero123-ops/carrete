@@ -33,8 +33,8 @@ import com.sayalero.carrete.lab.Lab
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-/** → → ← ← ↑ ↓ ↑ ↓ */
-private const val CODIGO = "RRLLUDUD"
+/** Código Konami: ↑ ↑ ↓ ↓ ← → ← → */
+private const val CODIGO = "UUDDLRLR"
 
 /**
  * Detecta deslizamientos sin quitárselos a nadie (mira los toques antes que los botones)
@@ -88,7 +88,7 @@ fun MenuSecreto(cerrar: () -> Unit, espiar: (Long) -> Unit) {
                 .padding(20.dp)
         ) {
             Texto("★ LAB SECRETO ★", 20, negrita = true)
-            Texto("→ → ← ← ↑ ↓ ↑ ↓", 13, color = VerdeTenue)
+            Texto("↑ ↑ ↓ ↓ ← → ← →", 13, color = VerdeTenue)
             Spacer(Modifier.height(16.dp))
 
             Opcion("[1] REVELAR YA TODO EL LABORATORIO") {

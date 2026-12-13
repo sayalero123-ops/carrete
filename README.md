@@ -42,17 +42,16 @@ Necesita Android 10 o superior. No usa internet: todo se queda en el móvil.
 Como en una desechable de verdad, la exposición y el enfoque son fijos, así que
 cómo hagas la foto importa (el móvil lo mide al disparar):
 
-- **Poca luz y sin flash**: sale oscura, con mucho grano y colores turbios.
-- **Flash**: funciona bien entre 1 y 3 metros. Muy cerca, la foto se quema;
-  lejos, no llega. El fondo siempre queda más oscuro.
+- **Poca luz y sin flash**: sale oscura y con más grano.
+- **Flash**: funciona bien hasta unos 3 metros. Pegado al sujeto, la foto se
+  quema; muy lejos, no llega. El fondo siempre queda algo más oscuro.
 - **Demasiado cerca** (menos de un metro): desenfocada.
-- **Si mueves el móvil** al disparar: movida.
+- **Si mueves mucho el móvil** al disparar: movida.
 - **Contra una luz fuerte**: halo rojizo y, a veces, reflejos del objetivo.
 
-Y el carrete tiene sus manías: cada uno tiene su tono de color, algunos dejan pasar
-más luz que otros, a veces hay polvo, un pelo o un arañazo, muy de vez en cuando
-un dedo en la esquina, la primera foto suele salir velada y la última puede
-quedarse a medias.
+Y de vez en cuando, el carrete tiene sus manías: cada uno tiene un tono de color
+ligeramente distinto, alguno deja pasar algo de luz, puede aparecer una mota de
+polvo, la primera foto a veces sale velada y la última puede quedarse a medias.
 
 ## Compilar
 

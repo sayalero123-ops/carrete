@@ -34,7 +34,7 @@ import kotlin.math.sqrt
  * tiene sus manías: polvo, pelos, arañazos, fugas de luz, la primera foto velada.
  */
 object FilmLab {
-    private const val LADO_LARGO = 1800
+    private const val LADO_LARGO = 2400
 
     /** EV100 que expone bien la cámara: f/10 y 1/125 s con película ISO 400. */
     private const val EV_CAMARA = 11.6
@@ -56,12 +56,12 @@ object FilmLab {
 
         // 2. Pulso: el móvil se movía al disparar.
         val f = lado * 0.85 // focal en píxeles (unos 30 mm)
-        val mx = (toma.temblorX * OBTURACION_S * f * 1.6).toFloat()
-        val my = (toma.temblorY * OBTURACION_S * f * 1.6).toFloat()
-        if (max(abs(mx), abs(my)) >= 1.5f) px = mover(px, w, h, mx, my)
+        val mx = (toma.temblorX * OBTURACION_S * f).toFloat()
+        val my = (toma.temblorY * OBTURACION_S * f).toFloat()
+        if (max(abs(mx), abs(my)) >= 3f) px = mover(px, w, h, mx, my)
 
         // 3. Lente de plástico: nunca es del todo nítida.
-        px = desenfocar(px, w, h, 1)
+        px = desenfocar(px, w, h, 1, pasadas = 1)
 
         // 4. Exposición, color, fugas, grano.
         colorear(px, w, h, toma, carrete, rnd)
@@ -77,7 +77,7 @@ object FilmLab {
         ponerFecha(bmp, toma.hechaEn)
         destino.parentFile?.mkdirs()
         val tmp = File(destino.parentFile, destino.name + ".tmp")
-        tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+        tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
         tmp.renameTo(destino)
         bmp.recycle()
     }
@@ -94,13 +94,13 @@ object FilmLab {
             fun de(id: Long): Personalidad {
                 val rnd = SplittableRandom(id * 31 + 7)
                 val tono = rnd.nextInt(100)
-                val fugas = if (rnd.nextInt(100) < 25) 40 else 10
-                val grano = 0.9f + rnd.nextFloat() * 0.35f
+                val fugas = if (rnd.nextInt(100) < 15) 20 else 5
+                val grano = 0.9f + rnd.nextFloat() * 0.25f
                 return when {
-                    tono < 45 -> Personalidad(1f, 1f, 1f, 0f, 0f, 0f, fugas, grano) // normal
-                    tono < 65 -> Personalidad(0.96f, 1.03f, 0.98f, -4f, 6f, 2f, fugas, grano * 1.1f) // caducado, verdoso
-                    tono < 80 -> Personalidad(1.03f, 0.96f, 1.02f, 4f, -3f, 4f, fugas, grano) // magenta
-                    else -> Personalidad(1.04f, 1.01f, 0.93f, 5f, 2f, -4f, fugas, grano) // muy cálido
+                    tono < 60 -> Personalidad(1f, 1f, 1f, 0f, 0f, 0f, fugas, grano) // normal
+                    tono < 75 -> Personalidad(0.98f, 1.015f, 0.99f, -2f, 3f, 1f, fugas, grano * 1.1f) // caducado, verdoso
+                    tono < 87 -> Personalidad(1.015f, 0.98f, 1.01f, 2f, -1.5f, 2f, fugas, grano) // magenta
+                    else -> Personalidad(1.02f, 1.005f, 0.965f, 2.5f, 1f, -2f, fugas, grano) // cálido
                 }
             }
         }
@@ -141,10 +141,10 @@ object FilmLab {
     }
 
     /** Desenfoque casi gaussiano: tres pasadas de caja horizontal + vertical. */
-    private fun desenfocar(src: IntArray, w: Int, h: Int, radio: Int): IntArray {
+    private fun desenfocar(src: IntArray, w: Int, h: Int, radio: Int, pasadas: Int = 3): IntArray {
         val a = src
         val b = IntArray(w * h)
-        repeat(3) {
+        repeat(pasadas) {
             cajaH(a, b, w, h, radio)
             cajaV(b, a, w, h, radio)
         }
@@ -219,7 +219,7 @@ object FilmLab {
     private fun pasosAmbiente(ev: Double?): Double {
         val d = (ev ?: return 0.0) - EV_CAMARA
         return when {
-            d < -1 -> ((d + 1) * 0.8).coerceAtLeast(-3.2)
+            d < -2.5 -> ((d + 2.5) * 0.6).coerceAtLeast(-2.0)
             d > 3 -> ((d - 3) * 0.35).coerceAtMost(1.2)
             else -> 0.0
         }
@@ -229,9 +229,9 @@ object FilmLab {
     private fun pasosFlash(distanciaM: Double?): Double {
         val d = distanciaM ?: 1.8
         return when {
-            d < 0.7 -> ((0.7 - d) / 0.3).coerceAtMost(1.8) // quemada
-            d <= 3.0 -> 0.0
-            else -> -((d - 3.0) * 0.9).coerceAtMost(3.5) // no llega
+            d < 0.5 -> ((0.5 - d) / 0.3).coerceAtMost(1.2) // quemada
+            d <= 3.5 -> 0.0
+            else -> -((d - 3.5) * 0.6).coerceAtMost(2.5) // no llega
         }
     }
 
@@ -242,9 +242,9 @@ object FilmLab {
         (lift + (gain - lift) * x.pow(gamma)).toInt().coerceIn(0, 255)
     }
 
-    private val curvaR = curva(16f, 255f, 0.90f, 0.35f)
-    private val curvaG = curva(12f, 246f, 0.97f, 0.35f)
-    private val curvaB = curva(24f, 218f, 1.08f, 0.30f)
+    private val curvaR = curva(10f, 255f, 0.94f, 0.30f)
+    private val curvaG = curva(8f, 250f, 0.98f, 0.30f)
+    private val curvaB = curva(14f, 236f, 1.04f, 0.26f)
 
     /** Hombro de la película: las altas luces se comprimen en vez de cortarse de golpe. */
     private fun hombro(x: Float): Float =
@@ -260,13 +260,13 @@ object FilmLab {
         val cx = w / 2f
         val cy = h / 2f
         val radio = sqrt(cx * cx + cy * cy)
-        val fuerzaViñeta = if (toma.flash) 0.30f else 0.45f
-        val grano = 12f * p.grano * (1f + 0.4f * subexpuesta)
-        val saturacion = (1.15f - 0.10f * subexpuesta).coerceAtLeast(0.8f)
-        val barro = (0.07f * subexpuesta).coerceAtMost(0.22f)
+        val fuerzaViñeta = if (toma.flash) 0.22f else 0.28f
+        val grano = 7f * p.grano * (1f + 0.4f * subexpuesta)
+        val saturacion = (1.10f - 0.08f * subexpuesta).coerceAtLeast(0.85f)
+        val barro = (0.05f * subexpuesta).coerceAtMost(0.12f)
 
         // Primera foto del carrete: suele salir velada al cargar la película.
-        val velada = toma.indice == 0 && rnd.nextInt(100) < 70
+        val velada = toma.indice == 0 && rnd.nextInt(100) < 40
         val velo = if (velada) 0.08f + rnd.nextFloat() * 0.17f else 0f
 
         // Fuga de luz desde un borde.
@@ -274,7 +274,7 @@ object FilmLab {
         val fugaBorde = rnd.nextInt(4)
         val fugaPos = 0.2f + rnd.nextFloat() * 0.6f
         val fugaAncho = (if (fugaBorde < 2) w else h) * (0.15f + rnd.nextFloat() * (if (velada) 0.5f else 0.25f))
-        val fugaFuerza = if (velada) 0.6f + rnd.nextFloat() * 0.3f else 0.45f + rnd.nextFloat() * 0.4f
+        val fugaFuerza = if (velada) 0.5f + rnd.nextFloat() * 0.3f else 0.35f + rnd.nextFloat() * 0.35f
         val fugaRojo = rnd.nextFloat() // 0 = naranja, 1 = rojo intenso
 
         for (y in 0 until h) {
@@ -380,7 +380,7 @@ object FilmLab {
         }
         if (brillantes == 0) return null
         val borrosa = desenfocar(mascara, mw, mh, 4)
-        val fuerza = 0.55f
+        val fuerza = 0.35f
         for (y in 0 until h) {
             val fy = (y.toFloat() / paso).coerceAtMost(mh - 1.001f)
             val y0 = fy.toInt()
@@ -415,7 +415,7 @@ object FilmLab {
         val lado = max(w, h)
 
         // Reflejos del objetivo al apuntar a una luz grande.
-        if (luz != null && luz.fraccion > 0.012f && rnd.nextInt(100) < 55) {
+        if (luz != null && luz.fraccion > 0.02f && rnd.nextInt(100) < 25) {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG)
             for ((t, color) in listOf(0.45f to 0x2EFFB060, 0.85f to 0x2280FFC0, 1.35f to 0x26FF8040)) {
                 val gx = luz.x + (w / 2 - luz.x) * 2 * t
@@ -427,7 +427,7 @@ object FilmLab {
         }
 
         // Dedo en una esquina (pasa poco).
-        if (rnd.nextInt(1000) < 25) {
+        if (rnd.nextInt(1000) < 8) {
             val esquinaX = if (rnd.nextBoolean()) 0f else w
             val esquinaY = if (rnd.nextBoolean()) 0f else h
             val r = min(w, h) * (0.35f + rnd.nextFloat() * 0.2f)
@@ -442,7 +442,7 @@ object FilmLab {
         }
 
         // Polvo en el negativo: sale como puntitos blancos.
-        if (rnd.nextInt(100) < 30) {
+        if (rnd.nextInt(100) < 12) {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = 0xFFF4F0E6.toInt()
                 maskFilter = BlurMaskFilter(1.2f, BlurMaskFilter.Blur.NORMAL)
@@ -454,7 +454,7 @@ object FilmLab {
         }
 
         // Algún pelo.
-        if (rnd.nextInt(100) < 7) {
+        if (rnd.nextInt(100) < 2) {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = 0xFFF2EEE4.toInt()
                 alpha = 150
@@ -477,7 +477,7 @@ object FilmLab {
         }
 
         // Arañazo a lo largo de la película.
-        if (rnd.nextInt(100) < 5) {
+        if (rnd.nextInt(100) < 2) {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = 0xFFFFFFFF.toInt()
                 alpha = 55 + rnd.nextInt(40)
@@ -493,7 +493,7 @@ object FilmLab {
         }
 
         // Última foto del carrete: a veces se queda a medias (el final sin exponer sale negro).
-        if (toma.indice == toma.total - 1 && rnd.nextInt(100) < 40) {
+        if (toma.indice == toma.total - 1 && rnd.nextInt(100) < 25) {
             val parte = 0.15f + rnd.nextFloat() * 0.3f
             val borde = lado * 0.02f
             val paint = Paint()

@@ -18,14 +18,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.sayalero.carrete.data.RefFoto
 import com.sayalero.carrete.lab.Lab
 import kotlinx.coroutines.launch
 
 sealed interface Pantalla {
     data object Camara : Pantalla
     data object Laboratorio : Pantalla
-    data class Album(val id: Long) : Pantalla
-    data class Visor(val id: Long, val indice: Int) : Pantalla
+    /** [desde]: a dónde volver (al laboratorio, o a la cámara si se entró espiando). */
+    data class Album(val id: Long, val desde: Pantalla = Laboratorio) : Pantalla
+    data class Visor(val refs: List<RefFoto>, val indice: Int, val desde: Pantalla) : Pantalla
+    data class Diapositivas(val id: Long, val desde: Pantalla) : Pantalla
 }
 
 class MainActivity : ComponentActivity() {
@@ -56,30 +59,41 @@ private fun App() {
     }
     LaunchedEffect(Unit) { if (!hayCamara) pedir.launch(Manifest.permission.CAMERA) }
 
-    BackHandler(enabled = pantalla != Pantalla.Camara) {
-        pantalla = when (val p = pantalla) {
-            is Pantalla.Visor -> Pantalla.Album(p.id)
-            is Pantalla.Album -> Pantalla.Laboratorio
-            else -> Pantalla.Camara
-        }
+    var pestana by remember { mutableStateOf(PestanaLab.CARRETES) }
+    var recientes by remember { mutableStateOf(true) }
+
+    fun atras(p: Pantalla): Pantalla = when (p) {
+        is Pantalla.Visor -> p.desde
+        is Pantalla.Diapositivas -> p.desde
+        is Pantalla.Album -> p.desde
+        else -> Pantalla.Camara
     }
+
+    BackHandler(enabled = pantalla != Pantalla.Camara) { pantalla = atras(pantalla) }
 
     when (val p = pantalla) {
         Pantalla.Camara -> CamaraScreen(
             hayPermiso = hayCamara,
             pedirPermiso = { pedir.launch(Manifest.permission.CAMERA) },
             abrirLab = { pantalla = Pantalla.Laboratorio },
-            espiar = { pantalla = Pantalla.Album(it) },
+            espiar = { pantalla = Pantalla.Album(it, desde = Pantalla.Camara) },
         )
         Pantalla.Laboratorio -> LabScreen(
+            pestana = pestana,
+            cambiarPestana = { pestana = it },
+            recientesPrimero = recientes,
+            cambiarOrden = { recientes = it },
             volver = { pantalla = Pantalla.Camara },
-            abrir = { pantalla = Pantalla.Album(it) },
+            abrirCarrete = { pantalla = Pantalla.Album(it) },
+            abrirFoto = { refs, i -> pantalla = Pantalla.Visor(refs, i, Pantalla.Laboratorio) },
         )
         is Pantalla.Album -> AlbumScreen(
             id = p.id,
-            volver = { pantalla = Pantalla.Laboratorio },
-            abrirFoto = { pantalla = Pantalla.Visor(p.id, it) },
+            volver = { pantalla = p.desde },
+            abrirFoto = { refs, i -> pantalla = Pantalla.Visor(refs, i, p) },
+            diapositivas = { pantalla = Pantalla.Diapositivas(p.id, p) },
         )
-        is Pantalla.Visor -> VisorScreen(p.id, p.indice, volver = { pantalla = Pantalla.Album(p.id) })
+        is Pantalla.Visor -> VisorScreen(p.refs, p.indice, volver = { pantalla = p.desde })
+        is Pantalla.Diapositivas -> DiapositivasScreen(p.id, volver = { pantalla = p.desde })
     }
 }

@@ -1,5 +1,7 @@
 package com.sayalero.carrete.film
 
+import com.sayalero.carrete.data.TipoCarrete
+
 /**
  * Cómo se hizo una foto. Con esto el laboratorio decide si sale bien o mal,
  * igual que una cámara desechable de verdad, que tiene exposición y enfoque fijos.
@@ -19,4 +21,5 @@ data class Toma(
     val total: Int,
     /** Cada carrete tiene su "personalidad" (tono, fugas) a partir de su id. */
     val carreteId: Long,
+    val tipo: TipoCarrete = TipoCarrete.COLOR_400,
 )

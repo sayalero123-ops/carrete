@@ -1,5 +1,11 @@
 package com.sayalero.carrete.ui
 
+import android.app.Activity
+import android.content.Context
+import android.view.WindowManager
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import com.sayalero.carrete.data.TipoCarrete
 import android.view.OrientationEventListener
 import android.view.Surface
 import android.widget.Toast
@@ -75,6 +81,7 @@ import com.sayalero.carrete.data.Estado
 import com.sayalero.carrete.data.Foto
 import com.sayalero.carrete.data.Store
 import com.sayalero.carrete.film.FilmLab
+import com.sayalero.carrete.lab.Cola
 import com.sayalero.carrete.film.Toma
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -116,10 +123,16 @@ fun CamaraScreen(
     val extraHoy by Store.extraHoy.collectAsState()
     val fotosHoy = remember(carretes) { Store.fotosHoy() }
     val limiteHoy = remember(carretes, extraHoy) { Store.limiteHoy() }
-    val sinFotosHoy = fotosHoy >= limiteHoy
+    // Fotos hechas que aún se están procesando: cuentan ya para el contador y el límite.
+    val pendientes by Cola.pendientes.collectAsState()
+    val sinFotosHoy = fotosHoy + pendientes >= limiteHoy
     var secreto by remember { mutableStateOf(false) }
     val enLab = carretes.count { it.estado == Estado.REVELANDO }
 
+    val tipo = actual?.tipo ?: TipoCarrete.COLOR_400
+    val cuerpo = colorCuerpo(tipo)
+    var selfie by remember { mutableStateOf(false) }
+    var flashPantalla by remember { mutableStateOf(false) }
     var flash by remember { mutableStateOf(Flash.APAGADO) }
     var ocupado by remember { mutableStateOf(false) }
     var enviado by remember { mutableStateOf<Carrete?>(null) }
@@ -153,7 +166,7 @@ fun CamaraScreen(
     }
 
     if (hayPermiso) {
-        LaunchedEffect(Unit) {
+        LaunchedEffect(selfie) {
             val proveedor = suspendCancellableCoroutine { cont ->
                 val futuro = ProcessCameraProvider.getInstance(ctx)
                 futuro.addListener({ cont.resume(futuro.get()) }, ContextCompat.getMainExecutor(ctx))
@@ -163,9 +176,13 @@ fun CamaraScreen(
             preview.setSurfaceProvider(previewView.surfaceProvider)
             proveedor.unbindAll()
             runCatching {
-                val camara = proveedor.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, captura)
+                val lado = if (selfie) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                val camara = proveedor.bindToLifecycle(owner, lado, preview, captura)
                 medidor.configurar(camara.cameraInfo)
-            }.onFailure { Toast.makeText(ctx, "No se pudo abrir la cámara", Toast.LENGTH_LONG).show() }
+            }.onFailure {
+                Toast.makeText(ctx, "No se pudo abrir la cámara", Toast.LENGTH_LONG).show()
+                if (selfie) selfie = false
+            }
         }
     }
 
@@ -219,23 +236,43 @@ fun CamaraScreen(
         val rotacion = captura.targetRotation
         val ev = medidor.ev100()
         val distancia = medidor.distanciaM()
-        captura.flashMode = if (conFlash) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+        val esSelfie = selfie
+        // En selfie no hay flash delante: la pantalla se pone blanca y a tope de brillo.
+        val conPantalla = conFlash && esSelfie
+        captura.flashMode = if (conFlash && !esSelfie) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+        if (conPantalla) {
+            flashPantalla = true
+            brilloMaximo(ctx, true)
+        }
+        fun apagarPantalla() {
+            if (conPantalla) {
+                flashPantalla = false
+                brilloMaximo(ctx, false)
+            }
+        }
+        scope.launch {
+        if (conPantalla) delay(250) // que la pantalla llegue a blanco antes de disparar
         captura.takePicture(
             ContextCompat.getMainExecutor(ctx),
             object : ImageCapture.OnImageCapturedCallback() {
                 override fun onCaptureSuccess(image: ImageProxy) {
-                    scope.launch {
+                    apagarPantalla()
+                    Cola.apuntar()
+                    Cola.scope.launch {
                         // Espera a tener el movimiento de justo después de pulsar.
                         val falta = (pulsado + 300_000_000L - medidor.ahora()) / 1_000_000L
                         if (falta > 0) delay(falta)
                         val (tx, ty) = medidor.temblor(pulsado, rotacion)
-                        val resultado = withContext(Dispatchers.Default) {
+                        val rot = image.imageInfo.rotationDegrees
+                        val bmp = runCatching { image.use { it.toBitmap() } }
+                        // Ya se puede hacer la siguiente (como pasar el carrete con la ruedecita).
+                        withContext(Dispatchers.Main) { ocupado = false }
+                        val resultado = Cola.procesar {
                             runCatching {
-                                val rot = image.imageInfo.rotationDegrees
-                                val bmp = image.use { it.toBitmap() }
                                 val ahora = System.currentTimeMillis()
                                 val c = Store.enCamara()
                                 val nombre = "%02d_%d.jpg".format(c.fotos.size + 1, ahora)
+                                val nombreLimpia = "%02d_%d_limpia.jpg".format(c.fotos.size + 1, ahora)
                                 val toma = Toma(
                                     hechaEn = ahora,
                                     flash = conFlash,
@@ -246,33 +283,41 @@ fun CamaraScreen(
                                     indice = c.fotos.size,
                                     total = Config.FOTOS_POR_CARRETE,
                                     carreteId = c.id,
+                                    tipo = c.tipo,
                                 )
-                                FilmLab.procesar(bmp, rot, toma, File(Store.dir(c), nombre))
-                                Store.anadirFoto(Foto(nombre, ahora, conFlash))
+                                val hayLimpia = FilmLab.procesar(
+                                    bmp.getOrThrow(), rot, toma, File(Store.dir(c), nombre), File(Store.dir(c), nombreLimpia),
+                                )
+                                Store.anadirFoto(
+                                    Foto(nombre, ahora, conFlash, limpia = if (hayLimpia) nombreLimpia else null, selfie = esSelfie)
+                                )
                             }
                         }
-                        resultado.onSuccess { lleno ->
-                            if (lleno != null) enviado = lleno
-                        }.onFailure {
-                            Toast.makeText(ctx, "La foto se ha velado: ${it.message}", Toast.LENGTH_LONG).show()
+                        withContext(Dispatchers.Main) {
+                            resultado.onSuccess { lleno ->
+                                if (lleno != null) enviado = lleno
+                            }.onFailure {
+                                Toast.makeText(ctx, "La foto se ha velado: ${it.message}", Toast.LENGTH_LONG).show()
+                            }
                         }
-                        ocupado = false
                     }
                 }
 
                 override fun onError(exception: ImageCaptureException) {
+                    apagarPantalla()
                     ocupado = false
                     Toast.makeText(ctx, "No se pudo hacer la foto", Toast.LENGTH_SHORT).show()
                 }
             },
         )
+        }
     }
 
     // ---------------- Cuerpo de la cámara ----------------
     Box(
         Modifier
             .fillMaxSize()
-            .background(Amarillo)
+            .background(cuerpo)
             .codigoSecreto {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 secreto = true
@@ -287,7 +332,11 @@ fun CamaraScreen(
                 .padding(horizontal = 18.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Cabecera()
+            Cabecera(
+                tipo = tipo,
+                sePuedeCambiar = actual?.fotos?.isEmpty() == true,
+                elegir = { Store.elegirTipo(it) },
+            )
             Spacer(Modifier.height(12.dp))
 
             // Panel de plástico negro con el visor.
@@ -306,7 +355,19 @@ fun CamaraScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     VentanaFlash(flash)
-                    Contador(actual?.restantes ?: Config.FOTOS_POR_CARRETE)
+                    Text(
+                        if (selfie) "◐ SELFIE" else "◑ SELFIE",
+                        color = if (selfie) Negro else Crema.copy(alpha = 0.7f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (selfie) Amarillo else Color(0xFF2E2E2E))
+                            .clickable(enabled = !ocupado) { selfie = !selfie }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                    Contador(((actual?.restantes ?: Config.FOTOS_POR_CARRETE) - pendientes).coerceAtLeast(0))
                 }
                 Spacer(Modifier.height(12.dp))
                 Box(Modifier.weight(1f).fillMaxWidth(0.74f), contentAlignment = Alignment.Center) {
@@ -333,17 +394,20 @@ fun CamaraScreen(
             Spacer(Modifier.height(10.dp))
             Text(
                 if (sinFotosHoy) "Ya has hecho las $limiteHoy fotos de hoy. Vuelve mañana."
-                else "Hoy: $fotosHoy de $limiteHoy fotos",
+                else "Hoy: ${fotosHoy + pendientes} de $limiteHoy fotos",
                 color = Negro,
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
-                    .background(Amarillo, RoundedCornerShape(6.dp))
+                    .background(cuerpo, RoundedCornerShape(6.dp))
                     .padding(horizontal = 8.dp, vertical = 2.dp),
             )
         }
     }
+
+    // Flash de pantalla para los selfies.
+    if (flashPantalla) Box(Modifier.fillMaxSize().background(Color.White))
 
     if (secreto) MenuSecreto(cerrar = { secreto = false }, espiar = espiar)
 
@@ -367,8 +431,26 @@ fun fechaHora(ms: Long): String =
     DateTimeFormatter.ofPattern("EEEE d 'a las' HH:mm", Locale.forLanguageTag("es-ES"))
         .format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()))
 
+/** Color del cartón según el carrete que lleva dentro. */
+fun colorCuerpo(t: TipoCarrete) = when (t) {
+    TipoCarrete.COLOR_400 -> Amarillo
+    TipoCarrete.BN_400 -> Color(0xFFC9C9C4)
+    TipoCarrete.COLOR_800 -> Color(0xFF3FA66A)
+    TipoCarrete.CADUCADO -> Color(0xFFC8A55A)
+}
+
+/** Pone el brillo de la pantalla al máximo (flash de selfie) o lo devuelve a lo normal. */
+private fun brilloMaximo(ctx: Context, si: Boolean) {
+    val act = ctx as? Activity ?: return
+    act.window.attributes = act.window.attributes.apply {
+        screenBrightness = if (si) 1f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+    }
+}
+
 @Composable
-private fun Cabecera() {
+private fun Cabecera(tipo: TipoCarrete, sePuedeCambiar: Boolean, elegir: (TipoCarrete) -> Unit) {
+    val ctx = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(
@@ -380,19 +462,47 @@ private fun Cabecera() {
                 letterSpacing = (-1).sp,
             )
             Text(
-                "CÁMARA DE UN SOLO USO · ${Config.FOTOS_POR_CARRETE} EXP",
+                "${tipo.nombre.uppercase()} · ${Config.FOTOS_POR_CARRETE} EXP",
                 color = Negro,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.5.sp,
             )
         }
-        Box(
-            Modifier
-                .background(Rojo, RoundedCornerShape(6.dp))
-                .padding(horizontal = 10.dp, vertical = 4.dp)
-        ) {
-            Text("ISO\n400", color = Crema, fontWeight = FontWeight.Black, fontSize = 15.sp, lineHeight = 15.sp, textAlign = TextAlign.Center)
+        Box {
+            Box(
+                Modifier
+                    .background(Rojo, RoundedCornerShape(6.dp))
+                    .clickable {
+                        if (sePuedeCambiar) menu = true
+                        else Toast.makeText(ctx, "El tipo de carrete se elige al estrenar uno nuevo", Toast.LENGTH_SHORT).show()
+                    }
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(tipo.etiqueta, color = Crema, fontWeight = FontWeight.Black, fontSize = 15.sp, lineHeight = 15.sp, textAlign = TextAlign.Center)
+            }
+            DropdownMenu(menu, { menu = false }) {
+                Text("¿Qué carrete metes?", fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                TipoCarrete.entries.forEach { t ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(t.nombre, fontWeight = if (t == tipo) FontWeight.Bold else FontWeight.Normal)
+                                Text(
+                                    when (t) {
+                                        TipoCarrete.COLOR_400 -> "El de siempre"
+                                        TipoCarrete.BN_400 -> "Blanco y negro con contraste"
+                                        TipoCarrete.COLOR_800 -> "Aguanta mejor la poca luz, más grano"
+                                        TipoCarrete.CADUCADO -> "Colores raros y desvaídos, cada uno distinto"
+                                    },
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        },
+                        onClick = { elegir(t); menu = false },
+                    )
+                }
+            }
         }
     }
 }

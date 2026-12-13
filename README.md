@@ -53,6 +53,37 @@ Y de vez en cuando, el carrete tiene sus manías: cada uno tiene un tono de colo
 ligeramente distinto, alguno deja pasar algo de luz, puede aparecer una mota de
 polvo, la primera foto a veces sale velada y la última puede quedarse a medias.
 
+## Carretes
+
+Al estrenar un carrete puedes elegir cuál metes (toca la etiqueta roja de arriba):
+
+- **Color 400**: el de siempre.
+- **Blanco y negro**: con contraste y algo más de grano.
+- **Color 800**: aguanta mejor la poca luz, a cambio de más grano.
+- **Caducado**: colores raros y desvaídos, cada carrete a su manera.
+
+Con **◑ Selfie** cambias a la cámara delantera; si usas el flash, la pantalla se
+pone blanca para iluminarte.
+
+## Tus fotos
+
+En **Fotos** está el laboratorio:
+
+- **Carretes, Todas y Favoritas**, ordenadas por más recientes o más antiguas.
+- Cada carrete revelado llega en su **sobre**: tócalo para abrirlo.
+- Ponle **nombre** al carrete (✎).
+- Marca **favoritas** (★) y **dale la vuelta** a una foto para escribir en el dorso.
+- **Restaurar**: si a una foto le tocó un defecto del carrete (polvo, un pelo, una
+  fuga de luz...), puedes cambiarla por una copia sin él, ya revelada, y volver
+  a la original cuando quieras. Lo que salió mal por cómo hiciste la foto no
+  tiene arreglo, como en la vida real.
+- **Compartir** la foto tal cual, como **post de Instagram (4:5)** en copia de
+  papel o como **historia (9:16)**.
+- Del carrete entero: **pase de diapositivas**, **hoja de contactos** (como la del
+  laboratorio) y **carrusel para Instagram**.
+
+Lo que montas para Instagram se guarda también en `Pictures/Carrete/Instagram`.
+
 ## Compilar
 
 Proyecto de Android Studio (Kotlin + Jetpack Compose + CameraX).

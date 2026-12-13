@@ -10,6 +10,7 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import com.sayalero.carrete.data.TipoCarrete
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -40,9 +41,14 @@ object FilmLab {
     private const val EV_CAMARA = 11.6
     private const val OBTURACION_S = 1.0 / 125
 
-    fun procesar(original: Bitmap, rotacion: Int, toma: Toma, destino: File) {
-        val rnd = SplittableRandom(toma.hechaEn)
-        val carrete = Personalidad.de(toma.carreteId)
+    /**
+     * Revela una foto en [destino]. Si le ha tocado algún defecto del carrete (dedo, pelo,
+     * polvo, fuga de luz...), guarda también en [destinoLimpia] la misma foto sin ellos
+     * y devuelve true. Lo que depende de cómo se hizo (luz, flash, pulso, distancia)
+     * sale igual en las dos.
+     */
+    fun procesar(original: Bitmap, rotacion: Int, toma: Toma, destino: File, destinoLimpia: File): Boolean {
+        val carrete = Personalidad.de(toma.carreteId, toma.tipo)
         val bmp = girarYRecortar(original, rotacion)
         val w = bmp.width
         val h = bmp.height
@@ -63,35 +69,87 @@ object FilmLab {
         // 3. Lente de plástico: nunca es del todo nítida.
         px = desenfocar(px, w, h, 1, pasadas = 1)
 
+        val base = px.copyOf()
+
         // 4. Exposición, color, fugas, grano.
-        colorear(px, w, h, toma, carrete, rnd)
+        var rnd = SplittableRandom(toma.hechaEn)
+        var defecto = colorear(px, w, h, toma, carrete, rnd, limpia = false)
 
         // 5. Halo rojizo alrededor de las luces fuertes (y reflejos si es una luz grande).
-        val luz = halo(px, w, h)
-
+        var luz = halo(px, w, h, carrete.bn)
         bmp.setPixels(px, 0, w, 0, 0, w, h)
 
         // 6. Defectos físicos del negativo y del carrete.
-        defectos(bmp, toma, luz, rnd)
-
+        defecto = defectos(bmp, toma, luz, rnd) || defecto
         ponerFecha(bmp, toma.hechaEn)
+        guardarJpeg(bmp, destino)
+        if (!defecto) {
+            bmp.recycle()
+            return false
+        }
+
+        // Copia limpia: mismo azar (mismo grano), pero sin los defectos del carrete.
+        px = base
+        rnd = SplittableRandom(toma.hechaEn)
+        colorear(px, w, h, toma, carrete, rnd, limpia = true)
+        luz = halo(px, w, h, carrete.bn)
+        bmp.setPixels(px, 0, w, 0, 0, w, h)
+        ponerFecha(bmp, toma.hechaEn)
+        guardarJpeg(bmp, destinoLimpia)
+        bmp.recycle()
+        return true
+    }
+
+    private fun guardarJpeg(bmp: Bitmap, destino: File) {
         destino.parentFile?.mkdirs()
         val tmp = File(destino.parentFile, destino.name + ".tmp")
         tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
         tmp.renameTo(destino)
-        bmp.recycle()
     }
 
     // ---------------- Personalidad de cada carrete ----------------
 
-    /** Cada carrete es un poco distinto: tono de color, si tiene fugas de luz, grano. */
+    /**
+     * Cada carrete es un poco distinto: tono de color, si tiene fugas de luz, grano.
+     * Y cada tipo de película tiene lo suyo (B/N, más sensible, caducada).
+     */
     private class Personalidad(
         val r: Float, val g: Float, val b: Float,
         val sombraR: Float, val sombraG: Float, val sombraB: Float,
         val probFuga: Int, val grano: Float,
+        val bn: Boolean = false,
+        /** Pasos de exposición que gana (+) o pierde (-) la película respecto a ISO 400. */
+        val pasosExtra: Double = 0.0,
+        val saturacion: Float = 1f,
+        /** Negros levantados (película vieja). */
+        val desvanecido: Float = 0f,
     ) {
+        fun con(
+            grano: Float = this.grano, bn: Boolean = this.bn, pasosExtra: Double = this.pasosExtra,
+            saturacion: Float = this.saturacion, desvanecido: Float = this.desvanecido,
+        ) = Personalidad(r, g, b, sombraR, sombraG, sombraB, probFuga, grano, bn, pasosExtra, saturacion, desvanecido)
+
         companion object {
-            fun de(id: Long): Personalidad {
+            fun de(id: Long, tipo: TipoCarrete): Personalidad {
+                val base = de(id)
+                val rnd = SplittableRandom(id * 17 + 3)
+                return when (tipo) {
+                    TipoCarrete.COLOR_400 -> base
+                    TipoCarrete.BN_400 -> base.con(grano = base.grano * 1.35f, bn = true)
+                    TipoCarrete.COLOR_800 -> base.con(grano = base.grano * 1.5f, pasosExtra = 1.0, saturacion = 0.95f)
+                    TipoCarrete.CADUCADO -> {
+                        // Dominante fuerte, distinta en cada carrete caducado.
+                        val p = when (rnd.nextInt(3)) {
+                            0 -> Personalidad(0.92f, 1.04f, 1.02f, -6f, 8f, 6f, base.probFuga + 10, base.grano) // cian-verde
+                            1 -> Personalidad(1.06f, 0.92f, 1.03f, 8f, -4f, 6f, base.probFuga + 10, base.grano) // magenta
+                            else -> Personalidad(1.06f, 1.02f, 0.86f, 8f, 4f, -6f, base.probFuga + 10, base.grano) // amarillo
+                        }
+                        p.con(grano = base.grano * 1.4f, pasosExtra = -0.5, saturacion = 0.85f, desvanecido = 22f)
+                    }
+                }
+            }
+
+            private fun de(id: Long): Personalidad {
                 val rnd = SplittableRandom(id * 31 + 7)
                 val tono = rnd.nextInt(100)
                 val fugas = if (rnd.nextInt(100) < 15) 20 else 5
@@ -250,8 +308,11 @@ object FilmLab {
     private fun hombro(x: Float): Float =
         if (x < 0.78f) x else 0.78f + 0.22f * (1f - exp(-(x - 0.78f) / 0.22f))
 
-    private fun colorear(px: IntArray, w: Int, h: Int, toma: Toma, p: Personalidad, rnd: SplittableRandom) {
-        val ambiente = 2.0.pow(pasosAmbiente(toma.ev100)).toFloat()
+    /** Devuelve true si a la foto le ha tocado un defecto del carrete (velo o fuga de luz). */
+    private fun colorear(
+        px: IntArray, w: Int, h: Int, toma: Toma, p: Personalidad, rnd: SplittableRandom, limpia: Boolean,
+    ): Boolean {
+        val ambiente = 2.0.pow(pasosAmbiente(toma.ev100?.let { it + p.pasosExtra })).toFloat()
         val flash = if (toma.flash) 2.0.pow(pasosFlash(toma.distanciaM)).toFloat() else 0f
         // El flash solo suma donde falta luz: a pleno sol apenas se nota.
         val aporteFlash = flash * (1f - min(1f, ambiente))
@@ -262,7 +323,7 @@ object FilmLab {
         val radio = sqrt(cx * cx + cy * cy)
         val fuerzaViñeta = if (toma.flash) 0.22f else 0.28f
         val grano = 7f * p.grano * (1f + 0.4f * subexpuesta)
-        val saturacion = (1.10f - 0.08f * subexpuesta).coerceAtLeast(0.85f)
+        val saturacion = (1.10f - 0.08f * subexpuesta).coerceAtLeast(0.85f) * p.saturacion
         val barro = (0.05f * subexpuesta).coerceAtMost(0.12f)
 
         // Primera foto del carrete: suele salir velada al cargar la película.
@@ -276,6 +337,10 @@ object FilmLab {
         val fugaAncho = (if (fugaBorde < 2) w else h) * (0.15f + rnd.nextFloat() * (if (velada) 0.5f else 0.25f))
         val fugaFuerza = if (velada) 0.5f + rnd.nextFloat() * 0.3f else 0.35f + rnd.nextFloat() * 0.35f
         val fugaRojo = rnd.nextFloat() // 0 = naranja, 1 = rojo intenso
+        val defecto = velada || fuga
+        // En la copia limpia no hay ni velo ni fuga (el azar se gasta igual, para que el grano coincida).
+        val aplicarVelo = !limpia && velo > 0f
+        val aplicarFuga = !limpia && fuga
 
         for (y in 0 until h) {
             val dy = (y - cy) / radio
@@ -316,14 +381,14 @@ object FilmLab {
                 r *= v; g *= v; bl *= v
 
                 // Velo (película expuesta a la luz): todo más lavado y anaranjado.
-                if (velo > 0f) {
+                if (aplicarVelo) {
                     r += (255f - r) * velo
                     g += (170f - g) * velo * 0.8f
                     bl += (90f - bl) * velo * 0.6f
                 }
 
                 // Fuga de luz.
-                if (fuga) {
+                if (aplicarFuga) {
                     val dist = when (fugaBorde) {
                         0 -> x.toFloat()
                         1 -> (w - x).toFloat()
@@ -341,12 +406,26 @@ object FilmLab {
                     }
                 }
 
+                // Película vieja: negros grisáceos.
+                if (p.desvanecido > 0f) {
+                    r += (p.desvanecido + 10f - r) * 0.12f * sombra
+                    g += (p.desvanecido + 10f - g) * 0.12f * sombra
+                    bl += (p.desvanecido + 10f - bl) * 0.12f * sombra
+                }
+
+                // Blanco y negro: luminancia con algo más de contraste.
+                if (p.bn) {
+                    var y0 = (0.3f * r + 0.59f * g + 0.11f * bl) / 255f
+                    y0 = y0 + (y0 * y0 * (3 - 2 * y0) - y0) * 0.35f
+                    r = y0 * 255f; g = r; bl = r
+                }
+
                 // Grano: más fuerte en sombras y en fotos oscuras.
                 val n = ((rnd.nextFloat() + rnd.nextFloat() + rnd.nextFloat()) - 1.5f) * grano
                 val peso = 1.2f - l / 255f * 0.6f
                 r += n * peso
                 g += n * peso
-                bl += n * peso * 1.1f
+                bl += n * peso * (if (p.bn) 1f else 1.1f)
 
                 px[i] = (0xFF shl 24) or
                     (r.toInt().coerceIn(0, 255) shl 16) or
@@ -354,6 +433,7 @@ object FilmLab {
                     bl.toInt().coerceIn(0, 255)
             }
         }
+        return defecto
     }
 
     // ---------------- Halo y reflejos ----------------
@@ -362,7 +442,7 @@ object FilmLab {
     private class Luz(val x: Float, val y: Float, val fraccion: Float)
 
     /** Halación: la luz muy fuerte se "derrama" en rojo-naranja alrededor. */
-    private fun halo(px: IntArray, w: Int, h: Int): Luz? {
+    private fun halo(px: IntArray, w: Int, h: Int, bn: Boolean): Luz? {
         val paso = 6
         val mw = w / paso
         val mh = h / paso
@@ -397,9 +477,10 @@ object FilmLab {
                 if (m < 0.004f) continue
                 val i = y * w + x
                 val p = px[i]
-                val r = (((p shr 16) and 255) + m * 120f).toInt().coerceAtMost(255)
-                val g = (((p shr 8) and 255) + m * 42f).toInt().coerceAtMost(255)
-                val bl = ((p and 255) + m * 14f).toInt().coerceAtMost(255)
+                // En blanco y negro el halo es solo luz; en color, rojizo.
+                val r = (((p shr 16) and 255) + m * (if (bn) 60f else 120f)).toInt().coerceAtMost(255)
+                val g = (((p shr 8) and 255) + m * (if (bn) 60f else 42f)).toInt().coerceAtMost(255)
+                val bl = ((p and 255) + m * (if (bn) 60f else 14f)).toInt().coerceAtMost(255)
                 px[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
             }
         }
@@ -408,7 +489,9 @@ object FilmLab {
 
     // ---------------- Defectos físicos ----------------
 
-    private fun defectos(b: Bitmap, toma: Toma, luz: Luz?, rnd: SplittableRandom) {
+    /** Dibuja los defectos que le toquen a la foto. Devuelve true si ha dibujado alguno. */
+    private fun defectos(b: Bitmap, toma: Toma, luz: Luz?, rnd: SplittableRandom): Boolean {
+        var alguno = false
         val c = Canvas(b)
         val w = b.width.toFloat()
         val h = b.height.toFloat()
@@ -416,6 +499,7 @@ object FilmLab {
 
         // Reflejos del objetivo al apuntar a una luz grande.
         if (luz != null && luz.fraccion > 0.02f && rnd.nextInt(100) < 25) {
+            alguno = true
             val paint = Paint(Paint.ANTI_ALIAS_FLAG)
             for ((t, color) in listOf(0.45f to 0x2EFFB060, 0.85f to 0x2280FFC0, 1.35f to 0x26FF8040)) {
                 val gx = luz.x + (w / 2 - luz.x) * 2 * t
@@ -428,6 +512,7 @@ object FilmLab {
 
         // Dedo en una esquina (pasa poco).
         if (rnd.nextInt(1000) < 8) {
+            alguno = true
             val esquinaX = if (rnd.nextBoolean()) 0f else w
             val esquinaY = if (rnd.nextBoolean()) 0f else h
             val r = min(w, h) * (0.35f + rnd.nextFloat() * 0.2f)
@@ -443,6 +528,7 @@ object FilmLab {
 
         // Polvo en el negativo: sale como puntitos blancos.
         if (rnd.nextInt(100) < 12) {
+            alguno = true
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = 0xFFF4F0E6.toInt()
                 maskFilter = BlurMaskFilter(1.2f, BlurMaskFilter.Blur.NORMAL)
@@ -455,6 +541,7 @@ object FilmLab {
 
         // Algún pelo.
         if (rnd.nextInt(100) < 2) {
+            alguno = true
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = 0xFFF2EEE4.toInt()
                 alpha = 150
@@ -478,6 +565,7 @@ object FilmLab {
 
         // Arañazo a lo largo de la película.
         if (rnd.nextInt(100) < 2) {
+            alguno = true
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = 0xFFFFFFFF.toInt()
                 alpha = 55 + rnd.nextInt(40)
@@ -494,6 +582,7 @@ object FilmLab {
 
         // Última foto del carrete: a veces se queda a medias (el final sin exponer sale negro).
         if (toma.indice == toma.total - 1 && rnd.nextInt(100) < 25) {
+            alguno = true
             val parte = 0.15f + rnd.nextFloat() * 0.3f
             val borde = lado * 0.02f
             val paint = Paint()
@@ -512,6 +601,7 @@ object FilmLab {
                 if (izq) c.drawRect(0f, 0f, corte + borde, h, paint) else c.drawRect(corte - borde, 0f, w, h, paint)
             }
         }
+        return alguno
     }
 
     // ---------------- Fecha naranja de siete segmentos ----------------

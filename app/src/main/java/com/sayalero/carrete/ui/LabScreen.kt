@@ -1,12 +1,8 @@
 package com.sayalero.carrete.ui
 
-import android.content.pm.ApplicationInfo
 import android.graphics.BitmapFactory
-import android.widget.Toast
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,7 +35,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,15 +47,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.work.ExistingWorkPolicy
 import com.sayalero.carrete.Config
 import com.sayalero.carrete.data.Carrete
 import com.sayalero.carrete.data.Estado
 import com.sayalero.carrete.data.Store
-import com.sayalero.carrete.work.Lab
+import com.sayalero.carrete.lab.Lab
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -95,19 +88,16 @@ private fun Seccion(t: String) = Text(
     modifier = Modifier.padding(start = 4.dp, top = 18.dp, bottom = 8.dp),
 )
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LabScreen(volver: () -> Unit, abrir: (Long) -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     val carretes by Store.carretes.collectAsState()
-    val depuracion = remember { ctx.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 }
 
     var ahora by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
             ahora = System.currentTimeMillis()
-            Lab.revelarAtrasados(ctx.applicationContext)
+            Lab.comprobar(ctx.applicationContext) // compara la hora actual con la de revelado
             delay(30_000)
         }
     }
@@ -135,19 +125,7 @@ fun LabScreen(volver: () -> Unit, abrir: (Long) -> Unit) {
             items(revelando, key = { it.id }) { c ->
                 val total = (c.listoEn - c.enviadoEn).coerceAtLeast(1)
                 val progreso = ((ahora - c.enviadoEn).toFloat() / total).coerceIn(0f, 1f)
-                Caja(
-                    Modifier.combinedClickable(
-                        onClick = {},
-                        onLongClick = {
-                            if (!depuracion) return@combinedClickable
-                            // Solo en builds de prueba: revelar ya.
-                            Store.adelantar(c.id)
-                            Store.get(c.id)?.let { Lab.programar(ctx, it, ExistingWorkPolicy.REPLACE) }
-                            scope.launch { Lab.revelarAtrasados(ctx.applicationContext) }
-                            Toast.makeText(ctx, "Revelando ya (modo prueba)", Toast.LENGTH_SHORT).show()
-                        },
-                    )
-                ) {
+                Caja {
                     Text("Carrete nº ${c.numero} · ${c.fotos.size} fotos", color = Crema, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                     Text("Listo el ${fechaHora(c.listoEn)} (${quedan(c.listoEn - ahora)})", color = Crema.copy(alpha = 0.7f), fontSize = 14.sp)
                     Spacer(Modifier.height(10.dp))

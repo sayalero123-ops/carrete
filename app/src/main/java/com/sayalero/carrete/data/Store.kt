@@ -39,8 +39,16 @@ object Store {
     private val _carretes = MutableStateFlow<List<Carrete>>(emptyList())
     val carretes: StateFlow<List<Carrete>> = _carretes
 
+    private lateinit var prefs: android.content.SharedPreferences
+
+    /** Fotos extra concedidas hoy desde el menú secreto. */
+    private val _extraHoy = MutableStateFlow(0)
+    val extraHoy: StateFlow<Int> = _extraHoy
+
     fun init(ctx: Context) {
         if (::json.isInitialized) return
+        prefs = ctx.getSharedPreferences("secreto", Context.MODE_PRIVATE)
+        _extraHoy.value = leerExtra()
         json = File(ctx.filesDir, "carretes.json")
         dirCarretes = File(ctx.filesDir, "carretes").apply { mkdirs() }
         _carretes.value = leer()
@@ -62,6 +70,33 @@ object Store {
         return _carretes.value.sumOf { c ->
             c.fotos.count { Instant.ofEpochMilli(it.hechaEn).atZone(zona).toLocalDate() == hoy }
         }
+    }
+
+    fun limiteHoy(): Int = Config.LIMITE_DIARIO + leerExtra().also { _extraHoy.value = it }
+
+    private fun leerExtra(): Int =
+        if (prefs.getString("extra_fecha", "") == LocalDate.now().toString()) prefs.getInt("extra_n", 0) else 0
+
+    fun sumarFotosHoy(n: Int) {
+        val total = leerExtra() + n
+        prefs.edit().putString("extra_fecha", LocalDate.now().toString()).putInt("extra_n", total).apply()
+        _extraHoy.value = total
+    }
+
+    /** Manda a revelar el carrete de la cámara aunque no esté lleno. Devuelve null si está vacío. */
+    @Synchronized
+    fun terminarCarrete(): Carrete? {
+        val actual = enCamara()
+        if (actual.fotos.isEmpty()) return null
+        val ahora = System.currentTimeMillis()
+        val enviado = actual.copy(
+            estado = Estado.REVELANDO,
+            enviadoEn = ahora,
+            listoEn = ahora + Config.HORAS_REVELADO * 3_600_000L,
+        )
+        reemplazar(enviado)
+        nuevoCarrete()
+        return enviado
     }
 
     /**
@@ -92,7 +127,7 @@ object Store {
         get(id)?.let { reemplazar(it.copy(estado = Estado.REVELADO)) }
     }
 
-    /** Solo para probar en builds de depuración: adelanta el revelado. */
+    /** Menú secreto: pone la hora de revelado a "ahora". */
     @Synchronized
     fun adelantar(id: Long) {
         get(id)?.let { reemplazar(it.copy(listoEn = System.currentTimeMillis())) }

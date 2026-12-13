@@ -1,7 +1,6 @@
 package com.sayalero.carrete.ui
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -12,7 +11,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,7 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
-import com.sayalero.carrete.work.Lab
+import com.sayalero.carrete.lab.Lab
 import kotlinx.coroutines.launch
 
 sealed interface Pantalla {
@@ -31,28 +29,21 @@ sealed interface Pantalla {
 }
 
 class MainActivity : ComponentActivity() {
-    private val abrirLab = mutableStateOf(false)
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        abrirLab.value = intent.getBooleanExtra(Lab.EXTRA_ABRIR_LAB, false)
-        setContent { App(abrirLab) }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        if (intent.getBooleanExtra(Lab.EXTRA_ABRIR_LAB, false)) abrirLab.value = true
+        setContent { App() }
     }
 
     override fun onResume() {
         super.onResume()
-        lifecycleScope.launch { Lab.revelarAtrasados(applicationContext) }
+        // Al volver a la app: ¿ha llegado ya la hora de revelar algún carrete?
+        lifecycleScope.launch { Lab.comprobar(applicationContext) }
     }
 }
 
 @Composable
-private fun App(abrirLab: MutableState<Boolean>) {
+private fun App() {
     val ctx = LocalContext.current
     var pantalla by remember { mutableStateOf<Pantalla>(Pantalla.Camara) }
     var hayCamara by remember {
@@ -60,18 +51,10 @@ private fun App(abrirLab: MutableState<Boolean>) {
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         )
     }
-    val pedir = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        hayCamara = it[Manifest.permission.CAMERA] == true || hayCamara
+    val pedir = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        hayCamara = it || hayCamara
     }
-    LaunchedEffect(Unit) {
-        pedir.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.POST_NOTIFICATIONS))
-    }
-    LaunchedEffect(abrirLab.value) {
-        if (abrirLab.value) {
-            pantalla = Pantalla.Laboratorio
-            abrirLab.value = false
-        }
-    }
+    LaunchedEffect(Unit) { if (!hayCamara) pedir.launch(Manifest.permission.CAMERA) }
 
     BackHandler(enabled = pantalla != Pantalla.Camara) {
         pantalla = when (val p = pantalla) {
@@ -84,8 +67,9 @@ private fun App(abrirLab: MutableState<Boolean>) {
     when (val p = pantalla) {
         Pantalla.Camara -> CamaraScreen(
             hayPermiso = hayCamara,
-            pedirPermiso = { pedir.launch(arrayOf(Manifest.permission.CAMERA)) },
+            pedirPermiso = { pedir.launch(Manifest.permission.CAMERA) },
             abrirLab = { pantalla = Pantalla.Laboratorio },
+            espiar = { pantalla = Pantalla.Album(it) },
         )
         Pantalla.Laboratorio -> LabScreen(
             volver = { pantalla = Pantalla.Camara },

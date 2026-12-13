@@ -75,7 +75,6 @@ import com.sayalero.carrete.data.Estado
 import com.sayalero.carrete.data.Foto
 import com.sayalero.carrete.data.Store
 import com.sayalero.carrete.film.FilmLab
-import com.sayalero.carrete.work.Lab
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -100,7 +99,12 @@ private enum class Flash { APAGADO, CARGANDO, LISTO }
 private const val CARGA_FLASH_MS = 2200
 
 @Composable
-fun CamaraScreen(hayPermiso: Boolean, pedirPermiso: () -> Unit, abrirLab: () -> Unit) {
+fun CamaraScreen(
+    hayPermiso: Boolean,
+    pedirPermiso: () -> Unit,
+    abrirLab: () -> Unit,
+    espiar: (Long) -> Unit,
+) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val haptic = LocalHapticFeedback.current
@@ -108,8 +112,11 @@ fun CamaraScreen(hayPermiso: Boolean, pedirPermiso: () -> Unit, abrirLab: () -> 
 
     val carretes by Store.carretes.collectAsState()
     val actual = carretes.firstOrNull { it.estado == Estado.EN_CAMARA }
+    val extraHoy by Store.extraHoy.collectAsState()
     val fotosHoy = remember(carretes) { Store.fotosHoy() }
-    val sinFotosHoy = fotosHoy >= Config.LIMITE_DIARIO
+    val limiteHoy = remember(carretes, extraHoy) { Store.limiteHoy() }
+    val sinFotosHoy = fotosHoy >= limiteHoy
+    var secreto by remember { mutableStateOf(false) }
     val enLab = carretes.count { it.estado == Estado.REVELANDO }
 
     var flash by remember { mutableStateOf(Flash.APAGADO) }
@@ -215,10 +222,7 @@ fun CamaraScreen(hayPermiso: Boolean, pedirPermiso: () -> Unit, abrirLab: () -> 
                             }
                         }
                         resultado.onSuccess { lleno ->
-                            if (lleno != null) {
-                                Lab.programar(ctx, lleno)
-                                enviado = lleno
-                            }
+                            if (lleno != null) enviado = lleno
                         }.onFailure {
                             Toast.makeText(ctx, "La foto se ha velado: ${it.message}", Toast.LENGTH_LONG).show()
                         }
@@ -239,6 +243,10 @@ fun CamaraScreen(hayPermiso: Boolean, pedirPermiso: () -> Unit, abrirLab: () -> 
         Modifier
             .fillMaxSize()
             .background(Amarillo)
+            .codigoSecreto {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                secreto = true
+            }
     ) {
         Rayas(Modifier.fillMaxSize())
         Column(
@@ -294,8 +302,8 @@ fun CamaraScreen(hayPermiso: Boolean, pedirPermiso: () -> Unit, abrirLab: () -> 
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                if (sinFotosHoy) "Ya has hecho las ${Config.LIMITE_DIARIO} fotos de hoy. Vuelve mañana."
-                else "Hoy: $fotosHoy de ${Config.LIMITE_DIARIO} fotos",
+                if (sinFotosHoy) "Ya has hecho las $limiteHoy fotos de hoy. Vuelve mañana."
+                else "Hoy: $fotosHoy de $limiteHoy fotos",
                 color = Negro,
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp,
@@ -307,6 +315,8 @@ fun CamaraScreen(hayPermiso: Boolean, pedirPermiso: () -> Unit, abrirLab: () -> 
         }
     }
 
+    if (secreto) MenuSecreto(cerrar = { secreto = false }, espiar = espiar)
+
     enviado?.let { c ->
         AlertDialog(
             onDismissRequest = { enviado = null },
@@ -316,7 +326,7 @@ fun CamaraScreen(hayPermiso: Boolean, pedirPermiso: () -> Unit, abrirLab: () -> 
                 Text(
                     "Has gastado las ${c.fotos.size} fotos del carrete nº ${c.numero}. " +
                         "Ya está en el laboratorio y estará revelado el ${fechaHora(c.listoEn)}. " +
-                        "Te aviso con una notificación.\n\nYa tienes un carrete nuevo en la cámara."
+                        "Abre la app a partir de esa hora para verlas.\n\nYa tienes un carrete nuevo en la cámara."
                 )
             },
         )

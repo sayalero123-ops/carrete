@@ -75,6 +75,7 @@ import com.sayalero.carrete.data.Estado
 import com.sayalero.carrete.data.Foto
 import com.sayalero.carrete.data.Store
 import com.sayalero.carrete.film.FilmLab
+import com.sayalero.carrete.film.Toma
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -128,6 +129,12 @@ fun CamaraScreen(
     val sonidos = remember { Sonidos() }
     DisposableEffect(Unit) { onDispose { sonidos.liberar() } }
 
+    val medidor = remember { Medidor(ctx) }
+    DisposableEffect(Unit) {
+        medidor.iniciar()
+        onDispose { medidor.parar() }
+    }
+
     val selector = remember {
         ResolutionSelector.Builder()
             .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).build()
@@ -151,11 +158,13 @@ fun CamaraScreen(
                 val futuro = ProcessCameraProvider.getInstance(ctx)
                 futuro.addListener({ cont.resume(futuro.get()) }, ContextCompat.getMainExecutor(ctx))
             }
-            val preview = Preview.Builder().setResolutionSelector(selector).build()
+            val preview = Preview.Builder().setResolutionSelector(selector)
+                .also { medidor.conectar(it) }.build()
             preview.setSurfaceProvider(previewView.surfaceProvider)
             proveedor.unbindAll()
             runCatching {
-                proveedor.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, captura)
+                val camara = proveedor.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, captura)
+                medidor.configurar(camara.cameraInfo)
             }.onFailure { Toast.makeText(ctx, "No se pudo abrir la cámara", Toast.LENGTH_LONG).show() }
         }
     }
@@ -204,12 +213,22 @@ fun CamaraScreen(
             destello.snapTo(1f)
             destello.animateTo(0f, tween(if (conFlash) 500 else 260))
         }
+        // Lo que importa para que la foto salga bien o mal, medido justo al pulsar
+        // (antes de que el flash cambie la medición de la vista previa).
+        val pulsado = medidor.ahora()
+        val rotacion = captura.targetRotation
+        val ev = medidor.ev100()
+        val distancia = medidor.distanciaM()
         captura.flashMode = if (conFlash) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
         captura.takePicture(
             ContextCompat.getMainExecutor(ctx),
             object : ImageCapture.OnImageCapturedCallback() {
                 override fun onCaptureSuccess(image: ImageProxy) {
                     scope.launch {
+                        // Espera a tener el movimiento de justo después de pulsar.
+                        val falta = (pulsado + 300_000_000L - medidor.ahora()) / 1_000_000L
+                        if (falta > 0) delay(falta)
+                        val (tx, ty) = medidor.temblor(pulsado, rotacion)
                         val resultado = withContext(Dispatchers.Default) {
                             runCatching {
                                 val rot = image.imageInfo.rotationDegrees
@@ -217,7 +236,18 @@ fun CamaraScreen(
                                 val ahora = System.currentTimeMillis()
                                 val c = Store.enCamara()
                                 val nombre = "%02d_%d.jpg".format(c.fotos.size + 1, ahora)
-                                FilmLab.procesar(bmp, rot, ahora, conFlash, File(Store.dir(c), nombre))
+                                val toma = Toma(
+                                    hechaEn = ahora,
+                                    flash = conFlash,
+                                    ev100 = ev,
+                                    distanciaM = distancia,
+                                    temblorX = tx,
+                                    temblorY = ty,
+                                    indice = c.fotos.size,
+                                    total = Config.FOTOS_POR_CARRETE,
+                                    carreteId = c.id,
+                                )
+                                FilmLab.procesar(bmp, rot, toma, File(Store.dir(c), nombre))
                                 Store.anadirFoto(Foto(nombre, ahora, conFlash))
                             }
                         }

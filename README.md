@@ -34,8 +34,25 @@ Necesita Android 10 o superior. No usa internet: todo se queda en el móvil.
   revelado. Cuando vuelvas a abrirla a partir de esa hora, las fotos aparecen en
   **Fotos** y también en la galería, en `Pictures/Carrete`.
   La app no se queda funcionando en segundo plano.
-- **Aspecto de carrete**: colores cálidos, grano, viñeta, poca nitidez, alguna fuga
-  de luz de vez en cuando y la fecha naranja en la esquina.
+- **Aspecto de carrete**: colores cálidos, grano, viñeta, poca nitidez y la fecha
+  naranja en la esquina.
+
+## No todas salen bien
+
+Como en una desechable de verdad, la exposición y el enfoque son fijos, así que
+cómo hagas la foto importa (el móvil lo mide al disparar):
+
+- **Poca luz y sin flash**: sale oscura, con mucho grano y colores turbios.
+- **Flash**: funciona bien entre 1 y 3 metros. Muy cerca, la foto se quema;
+  lejos, no llega. El fondo siempre queda más oscuro.
+- **Demasiado cerca** (menos de un metro): desenfocada.
+- **Si mueves el móvil** al disparar: movida.
+- **Contra una luz fuerte**: halo rojizo y, a veces, reflejos del objetivo.
+
+Y el carrete tiene sus manías: cada uno tiene su tono de color, algunos dejan pasar
+más luz que otros, a veces hay polvo, un pelo o un arañazo, muy de vez en cuando
+un dedo en la esquina, la primera foto suele salir velada y la última puede
+quedarse a medias.
 
 ## Compilar
 

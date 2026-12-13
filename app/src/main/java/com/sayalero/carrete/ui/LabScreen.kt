@@ -174,7 +174,7 @@ fun LabScreen(
         AlertDialog(
             onDismissRequest = { recuperarDe = null },
             title = { Text("¿Recuperar esta copia?") },
-            text = { Text("Todo lo que hay ahora en Carrete se sustituirá por lo de la copia (carretes, notas, retoques y el carrete de la cámara). Si la copia es de otro móvil, las fotos se guardarán también en su galería.") },
+            text = { Text("Todo lo que hay ahora en Haluro se sustituirá por lo de la copia (carretes, notas, retoques y el carrete de la cámara). Si la copia es de otro móvil, las fotos se guardarán también en su galería.") },
             confirmButton = {
                 TextButton(onClick = {
                     recuperarDe = null
@@ -197,7 +197,7 @@ fun LabScreen(
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text("Hacer copia de seguridad") }, onClick = {
                         menu = false
-                        guardarCopia.launch("carrete-copia-${java.time.LocalDate.now()}.zip")
+                        guardarCopia.launch("haluro-copia-${java.time.LocalDate.now()}.zip")
                     })
                     DropdownMenuItem({ Text("Recuperar una copia") }, onClick = {
                         menu = false

@@ -54,7 +54,7 @@ object Copia {
 
     /**
      * Recupera una copia: sustituye todo lo que hay en la app. Antes de tocar nada
-     * comprueba que la copia está entera y es de Carrete. Devuelve cuántos carretes trae.
+     * comprueba que la copia está entera y es de Haluro. Devuelve cuántos carretes trae.
      */
     suspend fun recuperar(ctx: Context, origen: Uri): Int = withContext(Dispatchers.IO) {
         val base = ctx.filesDir
@@ -79,7 +79,7 @@ object Copia {
                     }
                 }
             } ?: error("No se pudo abrir el archivo")
-            if (!hayJson) error("Esto no es una copia de Carrete")
+            if (!hayJson) error("Esto no es una copia de Haluro")
             val carretes = JSONArray(File(temporal, "carretes.json").readText()) // que se pueda leer
             // Todo bien: ahora sí, se cambia lo de la app por lo de la copia.
             Store.dirCarretes.deleteRecursively()

@@ -170,7 +170,7 @@ fun VisorScreen(refs: List<RefFoto>, indice: Int, volver: () -> Unit, retocar: (
         AlertDialog(
             onDismissRequest = { borrando = null },
             title = { Text("¿Borrar esta foto?") },
-            text = { Text("Se borrará de Carrete y de la galería del móvil. No se puede deshacer.") },
+            text = { Text("Se borrará de Haluro y de la galería del móvil. No se puede deshacer.") },
             confirmButton = {
                 TextButton(onClick = {
                     borrando = null

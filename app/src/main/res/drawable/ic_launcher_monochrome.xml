@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Silueta del carrete para los iconos temáticos (Android 13+). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FF000000" android:fillType="evenOdd"
+        android:pathData="M55,45 L79,45 Q85,45 85,51 L85,63 Q85,69 79,69 L55,69 Z
+        M60,47.2h2.6v2.6h-2.6z M65.5,47.2h2.6v2.6h-2.6z M71,47.2h2.6v2.6h-2.6z M76.5,47.2h2.6v2.6h-2.6z
+        M60,64.2h2.6v2.6h-2.6z M65.5,64.2h2.6v2.6h-2.6z M71,64.2h2.6v2.6h-2.6z M76.5,64.2h2.6v2.6h-2.6z
+        M60,52.5h9v9h-9z M71.5,52.5h9v9h-9z" />
+    <path android:fillColor="#FF000000"
+        android:pathData="M39.5,23.5h9a1,1 0,0 1,1 1v5h-11v-5a1,1 0,0 1,1 -1z
+        M29,28.5h30a1.5,1.5 0,0 1,1.5 1.5v3a1.5,1.5 0,0 1,-1.5 1.5h-30a1.5,1.5 0,0 1,-1.5 -1.5v-3a1.5,1.5 0,0 1,1.5 -1.5z
+        M31,34h26v44h-26z
+        M29,77.5h30a1.5,1.5 0,0 1,1.5 1.5v3a1.5,1.5 0,0 1,-1.5 1.5h-30a1.5,1.5 0,0 1,-1.5 -1.5v-3a1.5,1.5 0,0 1,1.5 -1.5z" />
+</vector>

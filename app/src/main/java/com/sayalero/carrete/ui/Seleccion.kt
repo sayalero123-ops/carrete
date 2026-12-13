@@ -103,7 +103,7 @@ fun BarraSeleccion(
         AlertDialog(
             onDismissRequest = { confirmar = false },
             title = { Text(if (n == 1) "¿Borrar esta foto?" else "¿Borrar estas $n fotos?") },
-            text = { Text("Se borrarán de Carrete y de la galería del móvil. No se puede deshacer.") },
+            text = { Text("Se borrarán de Haluro y de la galería del móvil. No se puede deshacer.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmar = false

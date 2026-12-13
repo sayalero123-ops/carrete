@@ -1,4 +1,4 @@
-# 📷 Carrete
+# Haluro
 
 Una cámara desechable de las de antes, en el móvil Android.
 

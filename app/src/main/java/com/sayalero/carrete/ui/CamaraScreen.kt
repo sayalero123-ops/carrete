@@ -614,7 +614,7 @@ private fun Cabecera(
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(
-                "CARRETE",
+                "HALURO",
                 color = Negro,
                 fontSize = 40.sp,
                 fontWeight = FontWeight.Black,

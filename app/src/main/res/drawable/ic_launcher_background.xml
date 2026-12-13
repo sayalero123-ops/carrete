@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- El cartón amarillo de la cámara, con las franjas negras y la raya roja abajo. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#F2C200" android:pathData="M0,0h108v108h-108z" />
+    <path android:fillColor="#E6161616"
+        android:pathData="M-10,108 l14,-18 h7 l-14,18z M8,108 l14,-18 h7 l-14,18z M26,108 l14,-18 h7 l-14,18z
+        M44,108 l14,-18 h7 l-14,18z M62,108 l14,-18 h7 l-14,18z M80,108 l14,-18 h7 l-14,18z M98,108 l14,-18 h7 l-14,18z" />
+    <path android:fillColor="#D62828" android:pathData="M0,88h108v2h-108z" />
+</vector>

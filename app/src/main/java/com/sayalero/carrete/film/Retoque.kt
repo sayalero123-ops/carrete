@@ -9,6 +9,7 @@ import android.graphics.RectF
 import com.sayalero.carrete.data.Edicion
 import java.io.File
 import java.util.SplittableRandom
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -21,12 +22,12 @@ import kotlin.math.roundToInt
 object Retoque {
 
     /** La foto revelada con su esquina sin fecha (si es de las que la guardan). */
-    class Fuente(val foto: Bitmap, val esquina: Bitmap?, val hechaEn: Long) {
+    class Fuente(val foto: Bitmap, val esquina: Bitmap?, val hechaEn: Long, val neutra: Bitmap? = null) {
         /** Fotos de antes de la 1.3: la fecha va pegada y no se puede quitar. */
         val fechaMovible get() = esquina != null
     }
 
-    fun cargar(archivo: File, hechaEn: Long, ladoMax: Int = 0): Fuente? {
+    fun cargar(archivo: File, hechaEn: Long, ladoMax: Int = 0, neutra: File? = null): Fuente? {
         if (!archivo.exists()) return null
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(archivo.path, o)
@@ -38,7 +39,11 @@ object Retoque {
         ) ?: return null
         val esqArchivo = FilmLab.esquinaFecha(archivo)
         val esquina = if (esqArchivo.exists()) BitmapFactory.decodeFile(esqArchivo.path) else null
-        return Fuente(foto, esquina, hechaEn)
+        val sinEfecto = neutra?.takeIf { it.exists() }?.let { n ->
+            BitmapFactory.decodeFile(n.path, BitmapFactory.Options().apply { inSampleSize = muestra })
+                ?.let { if (it.width == foto.width && it.height == foto.height) it else Bitmap.createScaledBitmap(it, foto.width, foto.height, true) }
+        }
+        return Fuente(foto, esquina, hechaEn, sinEfecto)
     }
 
     /**
@@ -53,14 +58,29 @@ object Retoque {
             Canvas(b).drawBitmap(f.esquina, null, z, Paint(Paint.FILTER_BITMAP_FLAG))
         }
 
-        // 2. Girar.
+        // 2. Cuánto efecto de película.
+        if (abs(e.efecto) > 0.005f) {
+            val w = b.width; val h = b.height
+            val px = IntArray(w * h)
+            b.getPixels(px, 0, w, 0, 0, w, h)
+            if (f.neutra != null) {
+                val np = IntArray(w * h)
+                f.neutra.getPixels(np, 0, w, 0, 0, w, h)
+                mezclar(px, np, 1f + e.efecto)
+            } else {
+                graduarAprox(px, 1f + e.efecto)
+            }
+            b.setPixels(px, 0, w, 0, 0, w, h)
+        }
+
+        // 3. Girar.
         if (e.giro % 4 != 0) {
             val girada = Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(90f * (e.giro % 4)) }, true)
             b.recycle()
             b = girada
         }
 
-        // 3. Recortar.
+        // 4. Recortar.
         if (recortar && e.recorte != listOf(0f, 0f, 1f, 1f)) {
             val (l, t, r, bo) = e.recorte
             val x = (l * b.width).roundToInt().coerceIn(0, b.width - 2)
@@ -95,6 +115,51 @@ object Retoque {
         val tmp = File(destino.parentFile, destino.name + ".tmp")
         tmp.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 92, it) }
         tmp.renameTo(destino)
+    }
+
+    /** t = 0: sin efecto; 1: como salió; 2: el doble (se extrapola). */
+    private fun mezclar(px: IntArray, neutra: IntArray, t: Float) {
+        val k = (t * 256).roundToInt()
+        for (i in px.indices) {
+            val p = px[i]; val q = neutra[i]
+            fun m(sh: Int): Int {
+                val a = (q shr sh) and 0xFF
+                return (a + (((((p shr sh) and 0xFF) - a) * k) shr 8)).coerceIn(0, 255)
+            }
+            px[i] = (p and 0xFF000000.toInt()) or (m(16) shl 16) or (m(8) shl 8) or m(0)
+        }
+    }
+
+    /**
+     * Fotos de antes de la 1.4 (sin versión neutra): se gradúa lo que más se nota del
+     * efecto, la dominante de color (por el gris medio de la foto) y la saturación.
+     */
+    private fun graduarAprox(px: IntArray, t: Float) {
+        var sr = 0L; var sg = 0L; var sb = 0L; var n = 0
+        var i = 0
+        while (i < px.size) {
+            val p = px[i]
+            sr += (p shr 16) and 0xFF; sg += (p shr 8) and 0xFF; sb += p and 0xFF; n++
+            i += 7
+        }
+        if (n == 0) return
+        val mr = sr / n.toFloat() + 1f; val mg = sg / n.toFloat() + 1f; val mb = sb / n.toFloat() + 1f
+        val y = (mr + mg + mb) / 3f
+        val k = 1f - t
+        val gr = (y / mr).coerceIn(0.82f, 1.2f).pow(k)
+        val gg = (y / mg).coerceIn(0.82f, 1.2f).pow(k)
+        val gb = (y / mb).coerceIn(0.82f, 1.2f).pow(k)
+        val sat = 1f + (t - 1f) * 0.3f
+        for (j in px.indices) {
+            val p = px[j]
+            var r = ((p shr 16) and 0xFF) * gr
+            var g = ((p shr 8) and 0xFF) * gg
+            var b = (p and 0xFF) * gb
+            val l = 0.299f * r + 0.587f * g + 0.114f * b
+            r = l + (r - l) * sat; g = l + (g - l) * sat; b = l + (b - l) * sat
+            px[j] = (p and 0xFF000000.toInt()) or (r.roundToInt().coerceIn(0, 255) shl 16) or
+                (g.roundToInt().coerceIn(0, 255) shl 8) or b.roundToInt().coerceIn(0, 255)
+        }
     }
 
     private fun ajustar(px: IntArray, e: Edicion) {

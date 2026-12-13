@@ -98,7 +98,7 @@ object Lab {
         if (e == null || e.vacia) {
             Store.cambiarFoto(ref) { it.copy(edicion = null, editada = null) }
         } else {
-            val fuente = Retoque.cargar(Store.revelada(c, f), f.hechaEn) ?: return@withContext
+            val fuente = Retoque.cargar(Store.revelada(c, f), f.hechaEn, neutra = Store.neutra(c, f)) ?: return@withContext
             val b = Retoque.aplicar(fuente, e)
             val nombre = File(f.archivo).nameWithoutExtension + "_ed" + System.currentTimeMillis() + ".jpg"
             Retoque.guardar(b, File(Store.dir(c), nombre))

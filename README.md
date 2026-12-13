@@ -82,7 +82,7 @@ En **Fotos** está el laboratorio:
 - Del carrete entero: **pase de diapositivas**, **hoja de contactos** (como la del
   laboratorio) y **carrusel para Instagram**.
 
-- **Retocar** (✎): brillo, contraste, calidez, color, blanco y negro, recortar
+- **Retocar** (✎): cuánto se nota el efecto de película (de nada al doble), brillo, contraste, calidez, color, blanco y negro, recortar
   y girar, quitar o poner la fecha naranja, más o menos grano, y **decorarla**
   como una copia de papel: corazones y estrellas de rotulador, brillitos, cinta
   adhesiva, flechas, caritas, un círculo para señalar a alguien o unas palabras

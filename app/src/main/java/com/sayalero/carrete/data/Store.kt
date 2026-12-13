@@ -99,6 +99,7 @@ object Store {
     fun archivo(c: Carrete, f: Foto) = File(dir(c), f.archivo)
     fun visible(c: Carrete, f: Foto) = File(dir(c), f.visible)
     fun revelada(c: Carrete, f: Foto) = File(dir(c), f.revelada)
+    fun neutra(c: Carrete, f: Foto) = com.sayalero.carrete.film.FilmLab.neutraDe(archivo(c, f))
     fun limpia(c: Carrete, f: Foto) = f.limpia?.let { File(dir(c), it) }
 
     @Synchronized
@@ -219,6 +220,7 @@ object Store {
             a.delete()
             com.sayalero.carrete.film.FilmLab.esquinaFecha(a).delete()
         }
+        com.sayalero.carrete.film.FilmLab.neutraDe(archivo(c, f)).delete()
         val resto = c.fotos.filter { it.archivo != f.archivo }
         if (resto.isEmpty()) {
             _carretes.value = _carretes.value.filter { it.id != c.id }

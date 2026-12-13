@@ -36,6 +36,8 @@ data class Deco(
  * ellos y el resultado se guarda aparte, así que siempre se puede volver atrás.
  */
 data class Edicion(
+    /** Exageración del efecto de película: -1 (nada) .. 0 (como salió) .. 1 (el doble). */
+    val efecto: Float = 0f,
     /** -1..1 */
     val brillo: Float = 0f,
     val contraste: Float = 0f,
@@ -55,6 +57,7 @@ data class Edicion(
     val vacia get() = this == Edicion()
 
     fun toJson(): JSONObject = JSONObject()
+        .put("efecto", efecto.toDouble())
         .put("brillo", brillo.toDouble()).put("contraste", contraste.toDouble())
         .put("calidez", calidez.toDouble()).put("saturacion", saturacion.toDouble())
         .put("bn", bn).put("giro", giro)
@@ -73,6 +76,7 @@ data class Edicion(
                 val r = o.optJSONArray("recorte")
                 val d = o.optJSONArray("decos") ?: JSONArray()
                 Edicion(
+                    efecto = o.optDouble("efecto", 0.0).toFloat(),
                     brillo = o.optDouble("brillo", 0.0).toFloat(),
                     contraste = o.optDouble("contraste", 0.0).toFloat(),
                     calidez = o.optDouble("calidez", 0.0).toFloat(),

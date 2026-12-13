@@ -92,7 +92,7 @@ import kotlin.math.min
 import kotlin.math.sin
 
 private enum class Herramienta(val titulo: String) {
-    LUZ("Luz"), COLOR("Color"), RECORTE("Recorte"), DETALLES("Fecha y grano"), DECORAR("Decorar"),
+    EFECTO("Efecto"), LUZ("Luz"), COLOR("Color"), RECORTE("Recorte"), DETALLES("Fecha y grano"), DECORAR("Decorar"),
 }
 
 private val SIN_RECORTE = listOf(0f, 0f, 1f, 1f)
@@ -108,7 +108,7 @@ fun EditorScreen(ref: RefFoto, volver: () -> Unit) {
     }
     val (c, f) = par
     var e by remember { mutableStateOf(f.edicion ?: Edicion()) }
-    var herramienta by remember { mutableStateOf(Herramienta.LUZ) }
+    var herramienta by remember { mutableStateOf(Herramienta.EFECTO) }
     var guardando by remember { mutableStateOf(false) }
     var seleccion by remember { mutableStateOf<Long?>(null) }
     var pidiendoTexto by remember { mutableStateOf(false) }
@@ -119,7 +119,7 @@ fun EditorScreen(ref: RefFoto, volver: () -> Unit) {
 
     // La foto revelada en pequeño, para la vista previa.
     val fuente by produceState<Retoque.Fuente?>(null) {
-        value = withContext(Dispatchers.IO) { Retoque.cargar(Store.revelada(c, f), f.hechaEn, 1100) }
+        value = withContext(Dispatchers.IO) { Retoque.cargar(Store.revelada(c, f), f.hechaEn, 1100, Store.neutra(c, f)) }
     }
     val recortando = herramienta == Herramienta.RECORTE
     var previa by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -230,6 +230,15 @@ fun EditorScreen(ref: RefFoto, volver: () -> Unit) {
             verticalArrangement = Arrangement.Center,
         ) {
             when (herramienta) {
+                Herramienta.EFECTO -> {
+                    Text("Exageración del efecto", color = Crema, fontSize = 15.sp)
+                    Text(
+                        if (fuente?.neutra != null) "Cuánto se nota la película: color, contraste, viñeta y grano."
+                        else "En las fotos de antes de esta versión solo cambia la dominante de color y la viveza.",
+                        color = Crema.copy(alpha = 0.55f), fontSize = 12.sp,
+                    )
+                    Deslizador("", e.efecto, "nada", "el doble") { e = e.copy(efecto = it) }
+                }
                 Herramienta.LUZ -> {
                     Deslizador("Brillo", e.brillo) { e = e.copy(brillo = it) }
                     Deslizador("Contraste", e.contraste) { e = e.copy(contraste = it) }
@@ -393,7 +402,7 @@ private fun Deslizador(
     titulo: String, valor: Float, izq: String = "", der: String = "", activo: Boolean = true, cambiar: (Float) -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
+        if (titulo.isNotEmpty()) Text(
             titulo, color = Crema.copy(alpha = if (activo) 1f else 0.4f), fontSize = 14.sp,
             // Tocar el nombre lo deja como estaba.
             modifier = Modifier.width(84.dp).clickable(enabled = activo) { cambiar(0f) },

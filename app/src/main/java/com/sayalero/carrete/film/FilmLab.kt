@@ -70,6 +70,12 @@ object FilmLab {
         px = desenfocar(px, w, h, 1, pasadas = 1)
 
         val base = px.copyOf()
+        runCatching {
+            val n = Bitmap.createBitmap(neutra(base, w, h, toma, carrete), w, h, Bitmap.Config.ARGB_8888)
+            val destinoNeutra = neutraDe(destino)
+            destinoNeutra.outputStream().use { n.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            n.recycle()
+        }
 
         // 4. Exposición, color, fugas, grano.
         var rnd = SplittableRandom(toma.hechaEn)
@@ -108,6 +114,9 @@ object FilmLab {
      * en su sitio después de recortar.
      */
     fun esquinaFecha(foto: File) = File(foto.parentFile, foto.nameWithoutExtension + "_esq.png")
+
+    /** La versión sin efecto de película (solo fotos desde la 1.4). */
+    fun neutraDe(foto: File) = File(foto.parentFile, foto.nameWithoutExtension + "_neutra.jpg")
 
     /** Zona (de la esquina al borde) que ocupa la fecha en una foto de w×h. */
     fun zonaFecha(w: Int, h: Int): android.graphics.Rect {
@@ -324,22 +333,58 @@ object FilmLab {
         (lift + (gain - lift) * x.pow(gamma)).toInt().coerceIn(0, 255)
     }
 
-    private val curvaR = curva(10f, 255f, 0.94f, 0.30f)
-    private val curvaG = curva(8f, 250f, 0.98f, 0.30f)
-    private val curvaB = curva(14f, 236f, 1.04f, 0.26f)
+    // Un punto cálido, sin pasarse (antes el azul caía tanto que todo salía naranja).
+    private val curvaR = curva(8f, 253f, 0.97f, 0.28f)
+    private val curvaG = curva(8f, 250f, 0.985f, 0.28f)
+    private val curvaB = curva(11f, 246f, 1.0f, 0.25f)
 
     /** Hombro de la película: las altas luces se comprimen en vez de cortarse de golpe. */
     private fun hombro(x: Float): Float =
         if (x < 0.78f) x else 0.78f + 0.22f * (1f - exp(-(x - 0.78f) / 0.22f))
 
+    /** Luz ambiente y aporte del flash (multiplicadores de exposición). */
+    private fun luces(toma: Toma, p: Personalidad): Pair<Float, Float> {
+        val ambiente = 2.0.pow(pasosAmbiente(toma.ev100?.let { it + p.pasosExtra })).toFloat()
+        val flash = if (toma.flash) 2.0.pow(pasosFlash(toma.distanciaM)).toFloat() else 0f
+        // El flash solo suma donde falta luz: a pleno sol apenas se nota.
+        return ambiente to flash * (1f - min(1f, ambiente))
+    }
+
+    /**
+     * La misma foto sin el efecto de película: con la exposición que le tocó (oscura,
+     * quemada por el flash...) pero sin color, curvas, viñeta, grano ni defectos. Sirve
+     * para graduar el efecto al retocar.
+     */
+    private fun neutra(src: IntArray, w: Int, h: Int, toma: Toma, p: Personalidad): IntArray {
+        val (ambiente, aporteFlash) = luces(toma, p)
+        val cx = w / 2f
+        val cy = h / 2f
+        val radio = sqrt(cx * cx + cy * cy)
+        val out = IntArray(src.size)
+        for (y in 0 until h) {
+            val dy = (y - cy) / radio
+            for (x in 0 until w) {
+                val i = y * w + x
+                val dx = (x - cx) / radio
+                var luz = ambiente
+                if (aporteFlash > 0f) luz += aporteFlash * exp(-(dx * dx + dy * dy) * 1.8f)
+                val m = luz.pow(0.4545f)
+                val c = src[i]
+                var r = (hombro(((c shr 16) and 255) / 255f * m) * 255f).toInt().coerceIn(0, 255)
+                var g = (hombro(((c shr 8) and 255) / 255f * m) * 255f).toInt().coerceIn(0, 255)
+                var b = (hombro((c and 255) / 255f * m) * 255f).toInt().coerceIn(0, 255)
+                if (p.bn) { val l = (0.3f * r + 0.59f * g + 0.11f * b).toInt(); r = l; g = l; b = l }
+                out[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        return out
+    }
+
     /** Devuelve true si a la foto le ha tocado un defecto del carrete (velo o fuga de luz). */
     private fun colorear(
         px: IntArray, w: Int, h: Int, toma: Toma, p: Personalidad, rnd: SplittableRandom, limpia: Boolean,
     ): Boolean {
-        val ambiente = 2.0.pow(pasosAmbiente(toma.ev100?.let { it + p.pasosExtra })).toFloat()
-        val flash = if (toma.flash) 2.0.pow(pasosFlash(toma.distanciaM)).toFloat() else 0f
-        // El flash solo suma donde falta luz: a pleno sol apenas se nota.
-        val aporteFlash = flash * (1f - min(1f, ambiente))
+        val (ambiente, aporteFlash) = luces(toma, p)
         val subexpuesta = max(0f, -(ln(max(ambiente + aporteFlash * 0.6f, 0.01f)) / ln(2f)))
 
         val cx = w / 2f
@@ -347,7 +392,7 @@ object FilmLab {
         val radio = sqrt(cx * cx + cy * cy)
         val fuerzaViñeta = if (toma.flash) 0.22f else 0.28f
         val grano = 7f * p.grano * (1f + 0.4f * subexpuesta)
-        val saturacion = (1.10f - 0.08f * subexpuesta).coerceAtLeast(0.85f) * p.saturacion
+        val saturacion = (1.05f - 0.08f * subexpuesta).coerceAtLeast(0.85f) * p.saturacion
         val barro = (0.05f * subexpuesta).coerceAtMost(0.12f)
 
         // Primera foto del carrete: suele salir velada al cargar la película.

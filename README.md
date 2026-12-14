@@ -16,7 +16,7 @@ Hasta entonces, sorpresa.
 
 ## Instalar
 
-1. Desde el móvil, descarga **[Carrete.apk](https://github.com/sayalero123-ops/carrete/raw/main/apk/Carrete.apk)**.
+1. Desde el móvil, descarga **[Carrete.apk](https://github.com/sayalero123-ops/haluro/raw/main/apk/Carrete.apk)**.
 2. Ábrelo. Si Android avisa de que es de una fuente desconocida, permite instalar apps
    desde el navegador (solo hace falta la primera vez).
 3. Abre Haluro y dale permiso para usar la cámara.
